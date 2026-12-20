@@ -17,7 +17,13 @@ jobs:
     strategy:
       matrix:
         ruby:
-          - '4.0.10'
+          - '3.3'
+          - '3.4'
+          - '4.0'
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
 
     steps:
       - uses: actions/checkout@v6
@@ -30,3 +36,24 @@ jobs:
           bundler-cache: true
       - name: Run the default task
         run: bundle exec rake
+
+  conformance:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+        working-directory: test/conformance
+      - run: bundle exec rake conformance
