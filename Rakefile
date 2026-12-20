@@ -10,3 +10,49 @@ require "rubocop/rake_task"
 RuboCop::RakeTask.new
 
 task default: %i[spec rubocop]
+
+require "fileutils"
+require "socket"
+
+def with_falcon(env:, count:, log:)
+  port = Addrinfo.tcp("127.0.0.1", 0).bind { |socket| socket.local_address.ip_port }
+  FileUtils.mkdir_p(File.dirname(log))
+  pid = Process.spawn(env, "bundle", "exec", "falcon", "serve", "--bind", "http://127.0.0.1:#{port}",
+                      "--count", count.to_s, "--config", "test/conformance/server/config.ru", %i[out err] => log)
+  wait_for_port(port)
+  yield "ws://127.0.0.1:#{port}/graphql"
+ensure
+  if pid
+    Process.kill(:TERM, pid)
+    Process.wait(pid)
+  end
+end
+
+def wait_for_port(port, timeout: 30)
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+  begin
+    TCPSocket.new("127.0.0.1", port).close
+  rescue SystemCallError
+    if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      raise "Falcon did not listen on #{port} within #{timeout}s"
+    end
+
+    sleep 0.2
+    retry
+  end
+end
+
+desc "Run the graphql-ws conformance tests against Falcon (needs Node and Redis)"
+task :conformance do
+  redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379")
+  [
+    ["default execution", {}, 1, "cases"],
+    ["Execution::Next", { "EXECUTION_NEXT" => "1" }, 1, "cases"],
+    ["Redis broker across 2 processes", { "REDIS_URL" => redis_url }, 2, "multiprocess"]
+  ].each_with_index do |(label, env, count, dir), index|
+    puts "== conformance: #{label}"
+    with_falcon(env: env, count: count, log: "tmp/conformance-#{index}.log") do |url|
+      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url), "node", "--test", "test/conformance/#{dir}/*.test.mjs")
+    end
+  end
+end
