@@ -5,7 +5,7 @@ require_relative "lib/graphql/transport/version"
 Gem::Specification.new do |spec|
   spec.name = "graphql-transport"
   spec.version = GraphQL::Transport::VERSION
-  spec.authors = ["ydah"]
+  spec.authors = ["Yudai Takada"]
   spec.email = ["t.yudai92@gmail.com"]
 
   spec.summary = "graphql-transport-ws server for graphql-ruby subscriptions on Falcon"
