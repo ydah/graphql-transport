@@ -24,6 +24,8 @@ module GraphQL
         end
 
         # Drops queued messages: the connection is ending, and a slow reader must not delay the close frame.
+        # The stream stays open so the session can read the client's close frame; closing it with unread
+        # input makes the kernel send RST, and the client would lose the close code.
         def close(code, reason)
           return if @queue.closed?
 
@@ -37,7 +39,7 @@ module GraphQL
             @socket.write(JSON.generate(message))
             @socket.flush
           end
-          @socket.close(*@close_frame)
+          @socket.send_close(*@close_frame)
         rescue *DISCONNECTED
           nil
         end

@@ -15,7 +15,7 @@ class FakeSocket
   def send_frame(frame) = @inbound << frame
   def disconnect = @inbound.close
 
-  # The next message the server wrote, or {"close" => [code, reason]} once it closed the socket.
+  # The next message the server wrote, or {"close" => [code, reason]} for its close frame.
   def receive(timeout: 2)
     @outbound.pop(timeout: timeout) or raise "nothing received within #{timeout}s"
   end
@@ -26,8 +26,9 @@ class FakeSocket
   def write(text) = @outbound << JSON.parse(text)
   def flush = nil
 
-  def close(code, reason)
-    @outbound << { "close" => [code, reason] }
-    @inbound.close
-  end
+  def send_close(code, reason) = @outbound << { "close" => [code, reason] }
+
+  # The server dropped the connection; reads end as if the client hung up.
+  def close = @inbound.close
+  def closed? = @inbound.closed?
 end

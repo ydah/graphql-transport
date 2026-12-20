@@ -252,6 +252,26 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     end
   end
 
+  describe "closing handshake" do
+    it "keeps reading until the client answers the close frame" do
+      socket = start
+      subscribe(socket, "1", "{ ping }")
+      expect(socket.receive).to eq("close" => [4401, "Unauthorized"])
+      socket.send_json(type: "connection_init")
+      expect(socket.silent?).to be(true)
+      expect(socket.closed?).to be(false)
+    end
+
+    it "drops a client that does not answer the close frame within CLOSE_TIMEOUT" do
+      stub_const("#{described_class}::CLOSE_TIMEOUT", 0.1)
+      socket = start
+      subscribe(socket, "1", "{ ping }")
+      socket.receive
+      sessions.last.last.wait
+      expect(socket.closed?).to be(true)
+    end
+  end
+
   describe "§8.5 keepalive" do
     it "pings after the interval and closes when no pong arrives in time" do
       socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)

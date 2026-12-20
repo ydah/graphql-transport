@@ -11,6 +11,7 @@ module GraphQL
       class Session
         Operation = Struct.new(:task, :subscription_id)
         ALL_OPERATION_TYPES = %i[query mutation subscription].freeze
+        CLOSE_TIMEOUT = 3 # seconds to wait for the client's close frame
 
         def initialize(socket, request, config)
           @socket = socket
@@ -62,14 +63,19 @@ module GraphQL
 
         private
 
+        # Keeps reading after the server closed, until the client answers with its close frame.
         def read_loop
           while (frame = @socket.read)
-            handle(Message.parse(frame, max_bytes: @config.max_message_bytes)) unless @state == :closed
+            dispatch(frame) unless @state == :closed
           end
-        rescue Message::Invalid => e
-          close(4400, e.message)
         rescue *Outbox::DISCONNECTED
           nil
+        end
+
+        def dispatch(frame)
+          handle(Message.parse(frame, max_bytes: @config.max_message_bytes))
+        rescue Message::Invalid => e
+          close(4400, e.message)
         rescue StandardError => e
           Console.error(self, e)
           close(4500, "Internal server error")
@@ -204,6 +210,12 @@ module GraphQL
           @state = :closed
           @close_code = code
           @outbox.close(code, reason)
+          @barrier.async { drop_unresponsive_client }
+        end
+
+        def drop_unresponsive_client
+          sleep CLOSE_TIMEOUT
+          @socket.close
         end
 
         # The outbox only has the close frame left to write, but a peer that stopped reading could block it forever.
