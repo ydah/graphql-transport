@@ -1,6 +1,14 @@
 # frozen_string_literal: true
 
+require "active_support"
+require "active_support/notifications"
 require "graphql/transport"
+require_relative "../test/conformance/server/schema"
+require_relative "support/fake_socket"
+require_relative "support/session_helpers"
+
+# Specs provoke errors and dropped connections on purpose; set CONSOLE_LEVEL=debug to see the logs.
+Console.logger.level = :fatal unless ENV.key?("CONSOLE_LEVEL")
 
 RSpec.configure do |config|
   # Enable flags like --only-failures and --next-failure
@@ -11,5 +19,9 @@ RSpec.configure do |config|
 
   config.expect_with :rspec do |c|
     c.syntax = :expect
+  end
+
+  config.around(:each, :async) do |example|
+    Sync { example.run }
   end
 end

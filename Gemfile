@@ -12,6 +12,7 @@ gem "rspec"
 
 gem "rubocop"
 
+gem "activesupport"
 gem "falcon"
 gem "pg"
 gem "redis-client"

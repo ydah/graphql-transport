@@ -1,0 +1,26 @@
+# frozen_string_literal: true
+
+RSpec.describe GraphQL::Transport::WebSocket::App do
+  def call(origin: nil, allowed_origins: ["https://app.example"])
+    env = Rack::MockRequest.env_for("/graphql", "HTTP_ORIGIN" => origin)
+    described_class.new(schema: TestApp::Schema, allowed_origins: allowed_origins).call(env)
+  end
+
+  it "refuses an Origin outside allowed_origins with HTTP 403" do
+    expect(call(origin: "https://evil.example").first).to eq(403)
+  end
+
+  it "accepts allowed origins, any origin with :any, and requests without an Origin" do
+    statuses = [
+      call(origin: "https://app.example"),
+      call(origin: "https://evil.example", allowed_origins: :any),
+      call(origin: nil)
+    ].map(&:first)
+    expect(statuses).to eq([426, 426, 426])
+  end
+
+  it "rejects unknown options" do
+    expect { described_class.new(schema: TestApp::Schema, allowed_origins: :any, keep_alive: 1) }
+      .to raise_error(ArgumentError, /keep_alive/)
+  end
+end
