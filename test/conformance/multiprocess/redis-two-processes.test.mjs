@@ -4,15 +4,22 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { client, execute, settle, sleep, subscribe, uniqueId } from "../helpers.mjs";
 
-test("every connection across 2 Falcon processes receives the event once", async () => {
+test("every connection across 2 Falcon processes receives the event once", async (t) => {
   const connections = [];
+  t.after(() => Promise.all(connections.map((c) => c.dispose())));
   const pids = new Set();
-  while (pids.size < 2 && connections.length < 20) {
+  const connect = async () => {
     const c = client({ lazy: false });
     const [{ data }] = await execute(c, { query: "{ serverPid }" });
     connections.push(c);
     pids.add(data.serverPid);
-  }
+  };
+  await connect();
+  // Which idle process accepts is up to the kernel; stalling the first one sends new connections to the other.
+  const blocked = execute(connections[0], { query: "{ blockProcess(seconds: 1) }" });
+  await sleep(100);
+  while (pids.size < 2 && connections.length < 20) await connect();
+  await blocked;
   assert.equal(pids.size, 2, `connections reached ${pids.size} process(es)`);
 
   const id = uniqueId("multiprocess");
@@ -27,5 +34,4 @@ test("every connection across 2 Falcon processes receives the event once", async
   }
   await sleep(500);
   assert.deepEqual(subs.map((sub) => sub.pending), subs.map(() => 0), "no duplicate deliveries");
-  await Promise.all(connections.map((c) => c.dispose()));
 });

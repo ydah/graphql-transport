@@ -58,6 +58,9 @@ module TestApp
     field :viewer, String, null: false, resolve_legacy_instance_method: true
     field :server_pid, Integer, null: false, resolve_legacy_instance_method: true
     field :boom, String, resolve_legacy_instance_method: true
+    field :block_process, String, null: false, resolve_legacy_instance_method: true do
+      argument :seconds, Float
+    end
     field :slow, String, null: false, resolve_legacy_instance_method: true do
       argument :seconds, Float
     end
@@ -66,6 +69,12 @@ module TestApp
     def viewer = context[:user].to_s
     def server_pid = Process.pid
     def boom = raise "boom"
+
+    # Stalls the whole reactor, so this process accepts no connections meanwhile.
+    def block_process(seconds:)
+      Fiber.blocking { sleep seconds }
+      "unblocked"
+    end
 
     def slow(seconds:)
       sleep seconds
