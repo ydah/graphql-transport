@@ -2,7 +2,7 @@
 
 require_relative "transport/version"
 
-module Graphql
+module GraphQL
   module Transport
     class Error < StandardError; end
     # Your code goes here...
