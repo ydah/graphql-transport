@@ -1,0 +1,107 @@
+# frozen_string_literal: true
+
+require "securerandom"
+
+RSpec.describe GraphQL::Transport::Broker::Redis, :async do
+  let(:url) { ENV.fetch("REDIS_URL", "redis://localhost:6379") }
+  let(:client_name) { "graphql-transport-spec-#{SecureRandom.hex(4)}" }
+  let(:subscriber) { described_class.new(url: url, id: client_name) }
+  let(:publisher) { described_class.new(url: url) }
+  let(:admin) { RedisClient.new(url: url) }
+  let(:channel) { "graphql-transport:spec:#{SecureRandom.hex(4)}" }
+  let(:received) { Thread::Queue.new }
+
+  after do
+    [subscriber, publisher].each(&:close)
+    admin.close
+  end
+
+  def subscribers(channel_name = channel) = admin.call("PUBSUB", "NUMSUB", channel_name).last
+
+  def wait_until(timeout: 5)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    until yield
+      raise "condition not met within #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      sleep 0.05
+    end
+  end
+
+  # Kills only this spec's subscriber connection, found by its client name and the pubsub flag.
+  def kill_subscriber_connection
+    line = admin.call("CLIENT", "LIST").lines.find do |l|
+      l.include?(" name=#{client_name} ") && l[/ flags=(\S+)/, 1].include?("P")
+    end
+    admin.call("CLIENT", "KILL", "ID", line[/\Aid=(\d+)/, 1])
+  end
+
+  it "delivers a payload published by another instance" do
+    subscriber.subscribe(channel) { |payload| received << payload }
+    wait_until { subscribers == 1 }
+    publisher.publish(channel, "hello")
+    expect(received.pop(timeout: 2)).to eq("hello")
+  end
+
+  it "stops delivering after unsubscribe" do
+    subscriber.subscribe(channel) { |payload| received << payload }
+    wait_until { subscribers == 1 }
+    subscriber.unsubscribe(channel)
+    wait_until { subscribers.zero? }
+    publisher.publish(channel, "late")
+    expect(received.pop(timeout: 0.3)).to be_nil
+  end
+
+  it "reconnects after the connection drops and subscribes to its channels again" do
+    other = "#{channel}:other"
+    subscriber.subscribe(channel) { |payload| received << payload }
+    subscriber.subscribe(other) { |payload| received << "other:#{payload}" }
+    wait_until { subscribers == 1 && subscribers(other) == 1 }
+
+    kill_subscriber_connection
+    wait_until { subscribers.zero? }
+    wait_until { subscribers == 1 && subscribers(other) == 1 }
+
+    publisher.publish(channel, "after reconnect")
+    publisher.publish(other, "too")
+    expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(["after reconnect", "other:too"])
+  end
+
+  it "publishes broker.graphql_transport when it reconnects" do
+    events = []
+    callback = ->(_name, _start, _finish, _id, payload) { events << payload }
+    ActiveSupport::Notifications.subscribed(callback, "broker.graphql_transport") do
+      subscriber.subscribe(channel) { |payload| received << payload }
+      wait_until { subscribers == 1 }
+      kill_subscriber_connection
+      wait_until { events.any? }
+    end
+    expect(events).to eq([{ event: :reconnect }])
+  end
+
+  it "lets Transport::Subscriptions release the channel when the last subscriber leaves" do
+    broker = subscriber
+    schema = Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      subscription TestApp::SubscriptionType
+      use GraphQL::Transport::Subscriptions, broker: broker
+    end
+    session = Class.new do
+      def push(_message) = nil
+      def bind_subscription(_operation_id, _subscription_id) = nil
+      def unbind_subscription(_operation_id, _subscription_id) = nil
+    end.new
+    topic_channel = "#{GraphQL::Transport::Subscriptions::CHANNEL_PREFIX}:postUpdated:id:#{client_name}"
+    query = "subscription { postUpdated(id: \"#{client_name}\") { post { title } } }"
+    ids = Array.new(2) do |n|
+      schema.execute(query,
+                     context: { transport: { session: session, operation_id: n.to_s } }).context[:subscription_id]
+    end
+    wait_until { subscribers(topic_channel) == 1 }
+
+    schema.subscriptions.delete_subscription(ids.first)
+    sleep 0.2
+    expect(subscribers(topic_channel)).to eq(1)
+    schema.subscriptions.delete_subscription(ids.last)
+    wait_until { subscribers(topic_channel).zero? }
+  end
+end
