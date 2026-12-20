@@ -23,15 +23,12 @@ module GraphQL
 
       # Rack endpoint: checks the Origin, upgrades to graphql-transport-ws and runs a Session.
       class App
-        FORBIDDEN = [403, { "content-type" => "text/plain" }, ["Forbidden"]].freeze
-        UPGRADE_REQUIRED = [426, { "content-type" => "text/plain" }, ["WebSocket upgrade required"]].freeze
-
         def initialize(**)
           @config = Config.new(**)
         end
 
         def call(env)
-          return FORBIDDEN unless origin_allowed?(env["HTTP_ORIGIN"])
+          return text_response(403, "Forbidden") unless origin_allowed?(env["HTTP_ORIGIN"])
 
           response = Async::WebSocket::Adapters::Rack.open(env, protocols: [PROTOCOL]) do |socket|
             if socket.protocol == PROTOCOL
@@ -40,10 +37,13 @@ module GraphQL
               socket.close(4406, "Subprotocol not acceptable")
             end
           end
-          response || UPGRADE_REQUIRED
+          response || text_response(426, "WebSocket upgrade required")
         end
 
         private
+
+        # Middleware such as Rails' may modify the response, so it must not be shared.
+        def text_response(status, body) = [status, { "content-type" => "text/plain" }, [body]]
 
         # Browsers always send Origin with a WebSocket upgrade; clients without it are not browsers,
         # so cross-site WebSocket hijacking does not apply to them.

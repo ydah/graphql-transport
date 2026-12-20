@@ -19,6 +19,13 @@ RSpec.describe GraphQL::Transport::WebSocket::App do
     expect(statuses).to eq([426, 426, 426])
   end
 
+  it "returns a fresh response each time, which Rack middleware may modify" do
+    response = call(origin: "https://evil.example")
+    response[1]["x-added-by-middleware"] = "1"
+    response[0] = 418
+    expect(call(origin: "https://evil.example")).to eq([403, { "content-type" => "text/plain" }, ["Forbidden"]])
+  end
+
   it "rejects unknown options" do
     expect { described_class.new(schema: TestApp::Schema, allowed_origins: :any, keep_alive: 1) }
       .to raise_error(ArgumentError, /keep_alive/)
