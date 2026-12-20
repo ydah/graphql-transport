@@ -49,6 +49,11 @@ module TestApp
   end
 
   class QueryType < GraphQL::Schema::Object
+    class << self
+      attr_accessor :slow_finished
+    end
+    self.slow_finished = 0
+
     field :ping, String, null: false, resolve_legacy_instance_method: true
     field :viewer, String, null: false, resolve_legacy_instance_method: true
     field :server_pid, Integer, null: false, resolve_legacy_instance_method: true
@@ -64,6 +69,7 @@ module TestApp
 
     def slow(seconds:)
       sleep seconds
+      self.class.slow_finished += 1
       "slept"
     end
   end

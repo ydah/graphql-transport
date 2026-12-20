@@ -123,7 +123,7 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       socket = acknowledged
       subscribe(socket, "slow", "{ slow(seconds: 0.2) }")
       socket.send_json(id: "slow", type: "complete")
-      expect(socket.silent?(timeout: 0.5)).to be(true)
+      expect { expect(socket.silent?(timeout: 0.5)).to be(true) }.not_to(change { TestApp::QueryType.slow_finished })
     end
 
     it "deletes a subscription, so later events are not executed" do
