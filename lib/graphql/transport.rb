@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
+require "graphql"
 require_relative "transport/version"
-
-module GraphQL
-  module Transport
-    class Error < StandardError; end
-    # Your code goes here...
-  end
-end
+require_relative "transport/instrumentation"
+require_relative "transport/broker/base"
+require_relative "transport/broker/memory"
+require_relative "transport/subscriptions"
