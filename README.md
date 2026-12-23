@@ -1,6 +1,6 @@
 # graphql-transport
 
-Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol, so the official `graphql-ws` client and Apollo Client's `GraphQLWsLink` can run queries, mutations and subscriptions against it. The server is pure Ruby on [Falcon](https://github.com/socketry/falcon) and [async-websocket](https://github.com/socketry/async-websocket). It also serves [GraphQL over Server-Sent Events](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md) to the `graphql-sse` client. Subscriptions use graphql-ruby's own API (`GraphQL::Schema::Subscription`, `trigger`, `broadcast: true`), and events reach every server process through a broker (in-memory, Redis or PostgreSQL).
+Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol, so the official `graphql-ws` client and Apollo Client's `GraphQLWsLink` can run queries, mutations and subscriptions against it. The server is pure Ruby on [Falcon](https://github.com/socketry/falcon) and [async-websocket](https://github.com/socketry/async-websocket). It also serves [GraphQL over HTTP](https://graphql.github.io/graphql-over-http/draft/), and [GraphQL over Server-Sent Events](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md) to the `graphql-sse` client. Subscriptions use graphql-ruby's own API (`GraphQL::Schema::Subscription`, `trigger`, `broadcast: true`), and events reach every server process through a broker (in-memory, Redis or PostgreSQL).
 
 ## Installation
 
@@ -103,6 +103,25 @@ The options `schema:`, `allowed_origins:`, `on_connect:` and `allowed_operations
 | `max_message_bytes:` | `65536` | A larger request body gets HTTP 413 |
 | `max_outbox:` | `1000` | Events that may wait for a client that reads slowly; more aborts the response, which `graphql-sse` retries |
 
+### GraphQL over HTTP
+
+For queries and mutations without a WebSocket, mount this endpoint:
+
+```ruby
+GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
+  schema: AppSchema,
+  allowed_origins: ["https://app.example.com"],
+  on_connect: ->(_payload, request) { # the same lambda as for SSE works
+    user = User.find_by_api_token(request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer "))
+    user ? { current_user: user } : false # false answers 403
+  },
+)
+```
+
+It passes every audit of the [graphql-http](https://github.com/graphql/graphql-http) package. A `POST` takes a JSON body. A `GET` takes `query`, `operationName` and `variables` parameters, and a mutation in a `GET` gets 405. A client whose `Accept` names `application/graphql-response+json` gets status 400 when the operation did not run, for example because of a validation error; any other client gets `application/json` and status 200. Batched operations and file uploads are not supported.
+
+The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes:` (a larger body gets 413) and `allowed_operations:` (default `%i[query mutation]`; it cannot include `:subscription`). As with SSE, the endpoint does not send CORS headers. This endpoint alone does not need Falcon.
+
 ### Share executions with `broadcast: true`
 
 By default graphql-ruby re-runs a subscription's query once per subscriber for every event, so each subscriber gets a result built with its own context. When subscribers of a topic can share one result, pass `broadcast: true` to `use GraphQL::Transport::Subscriptions` and mark the subscription field and every field its queries select as `broadcastable: true` (or set `default_broadcastable: true`). Subscribers whose queries are identical then share one execution per event. See [graphql-ruby's broadcast guide](https://graphql-ruby.org/subscriptions/broadcast.html).
@@ -156,12 +175,13 @@ GraphQL::Transport.stats
 | pg | 1.x (tested with 1.7.1), for the PostgreSQL broker |
 | graphql-ws client | 6.x (conformance-tested with 6.5.0) |
 | graphql-sse client | 2.x (conformance-tested with 2.6.4) |
+| graphql-http audits | 1.23.3 |
 
 With `GraphQL::Execution::Next`, fields that return Hashes need `hash_key:`, and fields backed by instance methods need one of Next's resolver options (`resolve_static:`, `resolve_each:`, `resolve_batch:` or `resolve_legacy_instance_method:`).
 
 ## Limitations
 
-- Falcon is required. Puma is not supported.
+- WebSockets and SSE need Falcon. Puma is not supported for them.
 - GraphQL over Server-Sent Events supports the distinct connections mode only.
 - Delivery across processes is at most once (see Brokers).
 - `@defer` and `@stream` are not supported.

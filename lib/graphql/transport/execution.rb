@@ -9,15 +9,14 @@ module GraphQL
       # Whether a client's parsed JSON has the shape of a GraphQL request.
       def self.request?(payload)
         payload.is_a?(Hash) && payload["query"].is_a?(String) &&
-          (payload["variables"].nil? || payload["variables"].is_a?(Hash)) &&
+          %w[variables extensions].all? { |key| payload[key].nil? || payload[key].is_a?(Hash) } &&
           (payload["operationName"].nil? || payload["operationName"].is_a?(String))
       end
 
       # Returns the response Hash. Without "data" the operation did not run.
       def self.run(schema, payload, context:, allowed: OPERATION_TYPES)
-        if (type = disallowed_type(schema, payload, allowed))
-          return { "errors" => [{ "message" => "#{type} operations are not allowed" }] }
-        end
+        type = disallowed_type(schema, payload, allowed)
+        return not_allowed(type) if type
 
         Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
           result = schema.execute(payload["query"], variables: payload["variables"],
@@ -27,14 +26,18 @@ module GraphQL
         end
       end
 
+      def self.not_allowed(type) = { "errors" => [{ "message" => "#{type} operations are not allowed" }] }
+
+      # The type of the operation when it is not an allowed one. Parses the query only when it has the keyword of such
+      # a type; a query may also do without one.
       def self.disallowed_type(schema, payload, allowed)
-        return if (OPERATION_TYPES - allowed).empty?
+        refused = OPERATION_TYPES - allowed
+        return if refused.none? { |type| type == :query || payload["query"].include?(type.name) }
 
         query = GraphQL::Query.new(schema, payload["query"], operation_name: payload["operationName"])
         type = query.selected_operation&.operation_type
         type if type && !allowed.include?(type.to_sym)
       end
-      private_class_method :disallowed_type
     end
   end
 end

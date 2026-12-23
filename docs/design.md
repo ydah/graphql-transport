@@ -79,7 +79,7 @@ v0.1 の目標は次のとおり。
 
 v0.1 では次を扱わない。
 
-- GraphQL over SSE（v0.3）、GraphQL over HTTP のエンドポイント（v0.4、任意）
+- GraphQL over SSE（v0.3）、GraphQL over HTTP のエンドポイント（v0.4、任意）。どちらも 2026-12-23 に実装した（§14）
 - 古い subscriptions-transport-ws プロトコル（サブプロトコル名 `graphql-ws`）
 - @defer と @stream。graphql-ruby では GraphQL-Pro の機能である[12]
 - 切断中に発生したイベントの再送。ブローカーの配信は「最大 1 回」とする
@@ -431,6 +431,21 @@ single connection mode は実装していない。HTTP/1.1 の接続の数の制
 
 トークンは `X-GraphQL-Event-Stream-Token` ヘッダーか、`token` クエリパラメータで受け取る。イベントは `next` と `complete` で、`data` に `{ id, payload }` と `{ id }` を入れる。
 
+### 14.2 GraphQL over HTTP
+
+`HTTP::App` は、クエリとミューテーションを 1 つのリクエストで実行し、JSON を 1 つ返す（2026-12-23 に実装）。リクエストの読み取りと検査は `Endpoint` で SSE と共有する。
+
+| 要求 | 応答 |
+|---|---|
+| `Accept` が `application/graphql-response+json` を、`application/json` 以上の優先度で含む | その形式で返す。`data` がない結果は 400、あれば 200 |
+| `Accept` がそれ以外で `application/json` を受け付ける、または `Accept` がない | `application/json`。検証のエラーも 200。古いクライアントは 200 以外を通信の失敗として扱うためである |
+| `Accept` がどちらも受け付けない | 406 |
+| JSON として読めない、`query` の文字列がない | 400、`errors` を持つ JSON |
+| `GET` でのミューテーション | 405。実行しない |
+| 購読 | 実行せず、エラーを返す |
+
+Async の reactor を使わないので、この部品だけなら Falcon は要らない。
+
 ## 15. テスト方針
 
 - Session の単体テスト：ソケットの代わりにメモリ上の送受信の組を使い、§8.1 と §8.2 の表の全行を確かめる
@@ -448,7 +463,7 @@ single connection mode は実装していない。HTTP/1.1 の接続の数の制
 | v0.1 | graphql-transport-ws の全メッセージと close コード、Memory と Redis のブローカー、`on_connect`、Origin の検査、上限 | 適合テストと複数プロセスのテストが CI で成功する |
 | v0.2 | PostgreSQL のブローカー、`keepalive` と `revalidate_every`、停止時の 1001、計測、Puma での動作の調査結果 | 負荷試験の結果を README に載せる。2026-12-23 に実装した（未リリース） |
 | v0.3 | GraphQL over SSE（distinct connections mode） | graphql-sse の公式クライアントで適合テストが成功する。2026-12-23 に実装した。single connection mode は、要望が出てから検討する（§14.1） |
-| v0.4（任意） | GraphQL over HTTP のエンドポイント | graphql-http の監査が CI で成功する[5][6] |
+| v0.4（任意） | GraphQL over HTTP のエンドポイント | graphql-http の監査が CI で成功する[5][6]。2026-12-23 に実装した（§14.2） |
 
 v0.1 の時点で、CI（`.github/workflows/main.yml`）と公開（`.github/workflows/release.yml`）のワークフローは作ったが、まだ一度も実行していない。v0.1 の完了の条件は、手元での `bundle exec rake conformance` の成功で代えている。release.yml は 2026-12-20 に rubygems/release-gem の README と照らし合わせ、`rubygems/release-gem@v1`、`permissions` の `contents: write` と `id-token: write`、checkout の `persist-credentials: false` に合わせた。RubyGems の Trusted Publishing はまだ設定していない。
 

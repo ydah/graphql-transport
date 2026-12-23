@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "graphql": "^16",
+    "graphql-http": "1.23.3",
     "graphql-sse": "2.6.4",
     "graphql-ws": "6.5.0",
     "ws": "^8"

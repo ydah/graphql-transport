@@ -3,6 +3,7 @@
 ### Added
 
 - `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol
+- `GraphQL::Transport::HTTP::App`, GraphQL over HTTP for queries and mutations
 - `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
 - `revalidate_every:` and `on_revalidate:`, which close a connection whose access was revoked
 - Connections close with 1001 when the server stops
@@ -13,6 +14,7 @@
 - WebSocket compression (permessage-deflate) is no longer negotiated. With the timers now in one task, an idle connection takes about 200 KB instead of 440 KB
 - The result of a broadcast subscription is serialized once for all its subscribers
 - Removing a subscription no longer takes time proportional to the subscribers of its topic
+- A request whose `extensions` is not an object is invalid
 - A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408
 
 ### Fixed

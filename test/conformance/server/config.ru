@@ -23,6 +23,12 @@ sse = GraphQL::Transport::SSE::App.new(
   }
 )
 
+http = GraphQL::Transport::HTTP::App.new(
+  schema: TestApp::Schema,
+  allowed_origins: [ALLOWED_ORIGIN],
+  on_connect: ->(_payload, request) { { user: request.get_header("HTTP_X_USER") || "anonymous" } }
+)
+
 trigger = lambda do |env|
   params = Rack::Utils.parse_query(env["QUERY_STRING"])
   title = params["title"] + ("x" * Integer(params.fetch("padding", "0")))
@@ -42,5 +48,6 @@ end
 
 map("/graphql") { run app }
 map("/graphql/stream") { run sse }
+map("/graphql/http") { run http }
 map("/subscribers") { run subscribers }
 map("/trigger") { run trigger }
