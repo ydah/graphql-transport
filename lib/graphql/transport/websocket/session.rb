@@ -9,7 +9,6 @@ module GraphQL
     module WebSocket
       # One graphql-transport-ws connection: protocol state, the operation table and the outbox.
       class Session
-        Operation = Struct.new(:task, :subscription_id)
         CLOSE_TIMEOUT = 3 # seconds to wait for the client's close frame
         MAX_REASON_BYTES = 123 # what a close frame can hold
 
@@ -47,18 +46,15 @@ module GraphQL
           write(%({"id":#{JSON.generate(operation_id)},"type":"next","payload":#{payload}}))
         end
 
-        def bind_subscription(operation_id, subscription_id)
-          operation = @operations[operation_id] or return
-          operation.subscription_id = subscription_id
-        end
+        def running?(operation) = @operations[operation.id].equal?(operation)
 
         # Called for every deleted subscription. Sends complete only when the server ended it
         # (unsubscribe in the subscription class); a client complete has already removed the operation.
-        def unbind_subscription(operation_id, subscription_id)
-          return unless @operations[operation_id]&.subscription_id == subscription_id
+        def finish(operation)
+          return unless running?(operation)
 
-          @operations.delete(operation_id)
-          push(id: operation_id, type: "complete")
+          @operations.delete(operation.id)
+          push(id: operation.id, type: "complete")
         end
 
         private
@@ -71,7 +67,7 @@ module GraphQL
         ensure
           @barrier.stop
           Stats.delete(self)
-          Instrumentation.instrument("disconnect", { code: code, duration: now - @started_at })
+          Instrumentation.instrument("disconnect", { transport: :websocket, code: code, duration: now - @started_at })
         end
 
         def push(message) = write(JSON.generate(message))
@@ -132,7 +128,7 @@ module GraphQL
           return close(4429, "Too many initialisation requests") unless @state == :awaiting_init
 
           @state = :connecting
-          context = Instrumentation.instrument("connect") do |event|
+          context = Instrumentation.instrument("connect", { transport: :websocket }) do |event|
             Executor.wrap { @config.on_connect.call(message["payload"], @request) }.tap do |result|
               event[:accepted] = result ? true : false
             end
@@ -157,8 +153,8 @@ module GraphQL
           end
 
           # Registered before the task starts so that a second subscribe with this id gets 4409.
-          operation = @operations[id] = Operation.new
-          operation.task = @barrier.async { execute(id, operation, message["payload"]) }
+          operation = @operations[id] = Operation.new(self, id)
+          operation.task = @barrier.async { execute(operation, message["payload"]) }
         end
 
         def complete(message)
@@ -170,15 +166,16 @@ module GraphQL
           end
         end
 
-        def execute(id, operation, payload)
-          context = @context.merge(transport: { session: self, operation_id: id })
+        def execute(operation, payload)
+          context = @context.merge(transport: { session: operation, operation_id: operation.id })
           response = Execution.run(@config.schema, payload, context: context, allowed: @config.allowed_operations)
-          respond(id, operation, response) if @operations[id].equal?(operation)
+          respond(operation, response) if running?(operation)
         rescue StandardError => e
           fail_with(e)
         end
 
-        def respond(id, operation, response)
+        def respond(operation, response)
+          id = operation.id
           if response.key?("errors") && !response.key?("data")
             @operations.delete(id)
             push(id: id, type: "error", payload: response["errors"])

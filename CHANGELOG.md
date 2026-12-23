@@ -8,6 +8,7 @@
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - Connections close with 1001 when the server stops
 - Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected
+- The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed
@@ -21,6 +22,8 @@
 
 ### Fixed
 
+- Stopping the server's task while it closed a stream of the SSE single connection mode could leave subscriptions in memory
+- A subscription still executing when its client disconnected could stay in memory for good, if the client had others and the broker took time to unsubscribe from them
 - A client that disappeared while messages were queued for it could leave its connection, subscriptions and queue in memory for good
 - With `broadcast: true`, an `unsubscribe` without a value ended the subscription of one client only
 - A client that answered pings but took long to read what was queued was closed with 4408. Pings are now sent ahead of the queue

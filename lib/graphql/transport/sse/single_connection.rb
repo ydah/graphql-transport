@@ -49,7 +49,7 @@ module GraphQL
         end
 
         def reserve(request)
-          context = @config.on_connect.call(nil, request) or return text_response(403, "Forbidden")
+          context = SSE.connect(@config, request) or return text_response(403, "Forbidden")
           token = SecureRandom.urlsafe_base64(32)
           stream = SharedStream.new(@config, @shutdown, context) do
             @reserved.delete(token)

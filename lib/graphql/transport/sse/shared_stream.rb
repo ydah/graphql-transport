@@ -1,33 +1,13 @@
 # frozen_string_literal: true
 
+require "async"
+
 module GraphQL
   module Transport
     module SSE
       # The response body of the "single connection mode": it carries the events of every operation a client runs.
       # It exists from the reservation on, and holds events until the client opens it.
       class SharedStream < Stream
-        # One operation, and the session Subscriptions delivers its events to.
-        class Operation
-          attr_reader :id, :subscription_id
-          attr_accessor :context # what on_connect returned for its request
-
-          def initialize(stream, id)
-            @stream = stream
-            @id = id
-          end
-
-          def bind_subscription(_operation_id, subscription_id)
-            @subscription_id = subscription_id
-          end
-
-          def unbind_subscription(_operation_id, _subscription_id)
-            @subscription_id = nil
-            @stream.finish(self)
-          end
-
-          def deliver(_operation_id, payload) = @stream.deliver(@id, payload)
-        end
-
         def initialize(config, shutdown, context, &on_close)
           super(config, shutdown, context)
           @on_close = on_close
@@ -36,6 +16,7 @@ module GraphQL
 
         def operation_count = @operations.size
         def operation?(id) = @operations.key?(id)
+        def running?(operation) = @operations[operation.id].equal?(operation)
 
         # Safari and Firefox report an open connection only once its first bytes arrive.
         def open
@@ -78,8 +59,10 @@ module GraphQL
 
         def close(_error = nil)
           super
+        ensure
           @on_close.call
-          @operations.values.each { |operation| release(operation) } # rubocop:disable Style/HashEachMethods
+          # In a task of its own, because the server may stop this one a second time.
+          Fiber.scheduler ? Async::Task.run(Fiber.scheduler) { release_operations }.wait : release_operations
         end
 
         private
@@ -100,7 +83,9 @@ module GraphQL
           finish(operation) unless operation.subscription_id
         end
 
-        def running?(operation) = @operations[operation.id].equal?(operation)
+        def release_operations
+          @operations.values.each { |operation| release(operation) } # rubocop:disable Style/HashEachMethods
+        end
 
         def release(operation)
           @operations.delete(operation.id) if running?(operation)

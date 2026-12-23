@@ -8,7 +8,8 @@ module GraphQL
     # Keeps subscriptions in process memory, like GraphQL::Subscriptions::ActionCableSubscriptions,
     # and relays triggers through a broker so every process re-runs the queries of its own sessions.
     # A transport puts transport: { session:, operation_id: } in the operation's context; its session answers
-    # bind_subscription, unbind_subscription and deliver.
+    # bind_subscription, unbind_subscription and deliver. bind_subscription returns nil or false when the operation is
+    # over, since nothing would delete its subscription then.
     # The tables are touched only from fibers of one thread, so they need no lock.
     class Subscriptions < GraphQL::Subscriptions
       CHANNEL_PREFIX = "graphql-transport:event:"
@@ -29,8 +30,9 @@ module GraphQL
         transport = query.context[:transport] or
           raise GraphQL::Error, "GraphQL::Transport::Subscriptions needs context[:transport] from a transport session"
         subscription_id = query.context[:subscription_id] ||= build_id
+        return unless transport[:session].bind_subscription(transport[:operation_id], subscription_id)
+
         @queries[subscription_id] = query
-        transport[:session].bind_subscription(transport[:operation_id], subscription_id)
         events.each { |event| add_event(event) }
       end
 

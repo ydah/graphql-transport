@@ -24,6 +24,12 @@ module GraphQL
         end
       end
 
+      def self.connect(config, request)
+        Instrumentation.instrument("connect", { transport: :sse }) do |event|
+          config.on_connect.call(nil, request).tap { |result| event[:accepted] = result ? true : false }
+        end
+      end
+
       class App
         include Endpoint
 
@@ -50,7 +56,7 @@ module GraphQL
           with_payload(request) do |payload|
             next text_response(400, "Invalid GraphQL request") unless payload
 
-            context = @config.on_connect.call(nil, request) or next text_response(403, "Forbidden")
+            context = SSE.connect(@config, request) or next text_response(403, "Forbidden")
             [200, HEADERS.dup, stream(request, payload, context)]
           end
         end

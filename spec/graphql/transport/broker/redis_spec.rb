@@ -109,7 +109,7 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     end
     session = Class.new do
       def deliver(_operation_id, _payload) = nil
-      def bind_subscription(_operation_id, _subscription_id) = nil
+      def bind_subscription(_operation_id, subscription_id) = subscription_id
       def unbind_subscription(_operation_id, _subscription_id) = nil
     end.new
     topic_channel = "#{GraphQL::Transport::Subscriptions::CHANNEL_PREFIX}:postUpdated:id:#{client_name}"

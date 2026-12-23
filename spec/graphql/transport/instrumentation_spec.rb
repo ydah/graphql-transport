@@ -23,11 +23,53 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
     end
 
     expect(events.to_h { |name, payload| [name, payload] }).to include(
-      "connect.graphql_transport" => { accepted: true },
+      "connect.graphql_transport" => { transport: :websocket, accepted: true },
       "operation.graphql_transport" => { operation_name: nil, operation_type: "subscription" },
       "deliver.graphql_transport" => { topic: ":postUpdated:id:instrumented", count: 1 },
-      "disconnect.graphql_transport" => hash_including(code: nil, duration: a_kind_of(Float))
+      "disconnect.graphql_transport" => hash_including(transport: :websocket, code: nil, duration: a_kind_of(Float))
     )
+  end
+
+  describe "with SSE" do
+    def sse(accepted: true, **)
+      GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: :any,
+                                       on_connect: ->(*) { accepted && {} }, **)
+    end
+
+    def env(method, path = "/graphql", **)
+      Rack::MockRequest.env_for(path, method: method, "CONTENT_TYPE" => "application/json",
+                                      "HTTP_ACCEPT" => "text/event-stream", **)
+    end
+
+    def connections(&) = capture(&).select { |name, _| name.start_with?("connect.", "disconnect.") }
+
+    connected = ["connect.graphql_transport", { transport: :sse, accepted: true }]
+    disconnected = ["disconnect.graphql_transport", { transport: :sse, duration: Float }]
+
+    it "publishes connect and one disconnect for a request" do
+      events = connections do
+        body = sse.call(env("POST", input: JSON.generate(query: "{ ping }"))).last
+        body.each.to_a
+        2.times { body.close }
+      end
+      expect(events).to match([connected, disconnected])
+    end
+
+    it "publishes them for a reserved stream, and none for its operations" do
+      events = connections do
+        app = sse(single_connection: true)
+        path = "/graphql?token=#{app.call(env("PUT")).last.first}"
+        body = app.call(env("GET", path)).last
+        app.call(env("POST", path, input: JSON.generate(query: "{ ping }", extensions: { operationId: "1" })))
+        body.close
+      end
+      expect(events).to match([connected, disconnected])
+    end
+
+    it "publishes only connect for a refused request" do
+      events = connections { sse(accepted: false).call(env("POST", input: JSON.generate(query: "{ ping }"))) }
+      expect(events).to eq([["connect.graphql_transport", { transport: :sse, accepted: false }]])
+    end
   end
 
   it "reports a rejected connection" do
@@ -36,6 +78,6 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
       socket.send_json(type: "connection_init", payload: { reject: true })
       socket.receive
     end
-    expect(events).to include(["connect.graphql_transport", { accepted: false }])
+    expect(events).to include(["connect.graphql_transport", { transport: :websocket, accepted: false }])
   end
 end

@@ -24,6 +24,7 @@ module GraphQL
           @events = Thread::Queue.new
           @subscription_id = nil
           @aborted = nil
+          @started_at = now
           @revalidate_at = now + config.revalidate_every if config.revalidate_every
         end
 
@@ -44,8 +45,8 @@ module GraphQL
         end
 
         def bind_subscription(_operation_id, subscription_id)
-          @subscription_id = subscription_id
           @shutdown.add(self)
+          @subscription_id = subscription_id
         end
 
         def unbind_subscription(_operation_id, _subscription_id)
@@ -74,9 +75,18 @@ module GraphQL
           Stats.delete(self)
           @shutdown.delete(self)
           @config.schema.subscriptions.delete_subscription(@subscription_id) if @subscription_id
+        ensure
+          report_disconnect
         end
 
         private
+
+        # Once, although the stream may be closed several times.
+        def report_disconnect
+          duration = now - (@started_at or return)
+          @started_at = nil
+          Instrumentation.instrument("disconnect", { transport: :sse, duration: duration })
+        end
 
         def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 

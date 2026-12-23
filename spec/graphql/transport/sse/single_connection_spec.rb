@@ -153,6 +153,21 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     expect(operate("a", subscription).first).to eq(400)
   end
 
+  it "ends every operation when the server stops the task that closes the stream" do
+    allow(schema.subscriptions).to receive(:delete_subscription).and_wrap_original do |original, id|
+      original.call(id)
+      sleep 0.05 # as a broker on the network
+    end
+    open
+    operate("1", 'subscription { postUpdated(id: "1") { post { title } } }')
+    operate("2", 'subscription { postUpdated(id: "2") { post { title } } }')
+    expect(topics).to eq(2)
+    closing = Async { @body.close }
+    closing.stop
+    sleep 0.15
+    expect(topics).to eq(0)
+  end
+
   describe "revalidation" do
     let(:revoked) { [] }
     let(:options) { { revalidate_every: 0.05, on_revalidate: ->(context) { !revoked.include?(context[:user]) } } }

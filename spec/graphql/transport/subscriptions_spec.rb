@@ -106,9 +106,37 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect(broker.handlers).to be_empty
   end
 
+  it "keeps no subscription that is written while the disconnected client's others are deleted" do
+    # A broker on the network takes time.
+    broker = Class.new(GraphQL::Transport::Broker::Memory) { def unsubscribe(channel) = super.tap { sleep 0.1 } }.new
+    slow = Class.new(GraphQL::Schema::Subscription) do
+      graphql_name "SlowToSubscribe"
+      field :greeting, String, hash_key: :greeting
+      define_method(:subscribe) { sleep(0.05) && { greeting: "hello" } }
+    end
+    root = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Subscription"
+      field :greeted, subscription: TestApp::Greeted
+      field :slow, subscription: slow
+    end
+    schema = Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      subscription root
+      use GraphQL::Transport::Subscriptions, broker: broker
+    end
+    socket = acknowledged(schema: schema)
+    subscribe(socket, "1", "subscription { greeted { greeting } }")
+    expect(socket.receive).to include("id" => "1", "type" => "next")
+    subscribe(socket, "2", "subscription { slow { greeting } }")
+    settle(socket)
+    socket.disconnect
+    sessions.last.last.wait
+    expect(schema.subscriptions.topic_count).to eq(0)
+  end
+
   it "skips subscribers that delivering the same event to others has ended" do
-    ended = instance_double(GraphQL::Transport::WebSocket::Session, bind_subscription: nil, unbind_subscription: nil)
-    first = instance_double(GraphQL::Transport::WebSocket::Session, bind_subscription: nil)
+    ended = instance_double(GraphQL::Transport::Operation, bind_subscription: true, unbind_subscription: nil)
+    first = instance_double(GraphQL::Transport::Operation, bind_subscription: true)
     ids = [[first, "title"], [ended, "id"]].map do |session, field|
       schema.execute("subscription { postUpdated(id: \"1\") { post { #{field} } } }",
                      context: { transport: { session: session, operation_id: "1" } }).context[:subscription_id]
