@@ -10,17 +10,18 @@ module GraphQL
       # The server reads the next event once the network took the last one, so max_outbox bounds what a slow client
       # can make it hold.
       class Stream < ::Protocol::HTTP::Body::Readable
-        class Overflow < GraphQL::Error; end
+        class Aborted < GraphQL::Error; end
 
         KEEPALIVE = ":\n\n"
         COMPLETE = "event: complete\ndata: \n\n"
 
-        def initialize(config)
+        def initialize(config, shutdown)
           super()
           @config = config
+          @shutdown = shutdown
           @events = Thread::Queue.new
           @subscription_id = nil
-          @overflowed = false
+          @aborted = nil
         end
 
         def run(payload, context:, allowed:)
@@ -32,6 +33,7 @@ module GraphQL
 
         def bind_subscription(_operation_id, subscription_id)
           @subscription_id = subscription_id
+          @shutdown.add(self)
         end
 
         def unbind_subscription(_operation_id, _subscription_id)
@@ -41,7 +43,7 @@ module GraphQL
 
         def deliver(_operation_id, payload)
           return if @events.closed?
-          return overflow if @events.size >= @config.max_outbox
+          return abort_with("the client reads too slowly") if @events.size >= @config.max_outbox
 
           @events << "event: next\ndata: #{payload}\n\n"
         end
@@ -50,14 +52,17 @@ module GraphQL
         def read
           event = @events.pop(timeout: (@config.keepalive if @config.keepalive.positive?))
           return event if event
-          raise Overflow, "the client reads too slowly" if @overflowed
+          raise Aborted, @aborted if @aborted
 
           KEEPALIVE unless @events.closed?
         end
 
+        def shut_down = abort_with("the server is stopping")
+
         # The server calls this when the response is over, whether it completed or the client went away.
         def close(_error = nil)
           @events.close
+          @shutdown.delete(self)
           @config.schema.subscriptions.delete_subscription(@subscription_id) if @subscription_id
         end
 
@@ -71,8 +76,8 @@ module GraphQL
         end
 
         # Ends the response without its last chunk, so that the client sees a lost connection and not a completion.
-        def overflow
-          @overflowed = true
+        def abort_with(reason)
+          @aborted = reason
           @events.clear
           close
         end

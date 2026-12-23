@@ -20,7 +20,7 @@ def with_falcon(env:, count:, log:)
   pid = Process.spawn(env, "bundle", "exec", "falcon", "serve", "--bind", "http://127.0.0.1:#{port}",
                       "--count", count.to_s, "--config", "test/conformance/server/config.ru", %i[out err] => log)
   wait_for_port(port)
-  yield "ws://127.0.0.1:#{port}/graphql"
+  yield "ws://127.0.0.1:#{port}/graphql", pid
 ensure
   if pid
     Process.kill(:TERM, pid)
@@ -50,11 +50,12 @@ task :conformance do
     ["default execution", {}, 1, "cases"],
     ["Execution::Next", { "EXECUTION_NEXT" => "1" }, 1, "cases"],
     ["Redis broker across 2 processes", { "BROKER_URL" => redis_url }, 2, "multiprocess"],
-    ["PostgreSQL broker across 2 processes", { "BROKER_URL" => postgres_url }, 2, "multiprocess"]
+    ["PostgreSQL broker across 2 processes", { "BROKER_URL" => postgres_url }, 2, "multiprocess"],
+    ["server shutdown", {}, 1, "shutdown"]
   ].each_with_index do |(label, env, count, dir), index|
     puts "== conformance: #{label}"
-    with_falcon(env: env, count: count, log: "tmp/conformance-#{index}.log") do |url|
-      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url), "node", "--test", "--test-force-exit",
+    with_falcon(env: env, count: count, log: "tmp/conformance-#{index}.log") do |url, pid|
+      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url, "FALCON_PID" => pid.to_s), "node", "--test", "--test-force-exit",
          "test/conformance/#{dir}/*.test.mjs")
     end
   end

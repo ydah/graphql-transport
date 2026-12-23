@@ -30,6 +30,7 @@ module GraphQL
 
         def initialize(**)
           @config = Config.new(**)
+          @shutdown = Shutdown.new
         end
 
         def call(env)
@@ -61,7 +62,11 @@ module GraphQL
         def serve(socket, env)
           return socket.close(4406, "Subprotocol not acceptable") unless socket.protocol
 
-          Session.new(socket, Rack::Request.new(env), @config).run
+          session = Session.new(socket, Rack::Request.new(env), @config)
+          @shutdown.add(session)
+          session.run
+        ensure
+          @shutdown.delete(session)
         end
       end
     end

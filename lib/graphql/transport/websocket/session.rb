@@ -39,6 +39,8 @@ module GraphQL
           Instrumentation.instrument("disconnect", { code: code, duration: now - started_at })
         end
 
+        def shut_down = close(1001, "Going away")
+
         # payload is JSON text, which subscribers of a broadcast share.
         def deliver(operation_id, payload)
           write(%({"id":#{JSON.generate(operation_id)},"type":"next","payload":#{payload}}))

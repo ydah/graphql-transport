@@ -32,6 +32,7 @@ module GraphQL
 
         def initialize(**)
           @config = Config.new(**)
+          @shutdown = Shutdown.new
         end
 
         def call(env)
@@ -83,7 +84,7 @@ module GraphQL
         # A GET must not change anything, so it cannot run a mutation.
         def stream(request, payload, context)
           allowed = @config.allowed_operations - (request.get? ? %i[mutation] : [])
-          stream = Stream.new(@config)
+          stream = Stream.new(@config, @shutdown)
           stream.run(payload, context: context, allowed: allowed)
           ready = stream
         ensure

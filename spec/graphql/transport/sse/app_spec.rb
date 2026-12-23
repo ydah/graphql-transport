@@ -83,21 +83,24 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
         sleep 5
       end
       request = Async { post({ query: subscription }) }
+      sleep 0.1
       expect(handlers.size).to eq(1)
       request.stop
+      request.wait
       expect(handlers).to be_empty
     end
 
     it "sends a comment whenever nothing happened for keepalive seconds" do
       body = post({ query: subscription }, keepalive: 0.05).last
       expect([body.read, body.read]).to eq([":\n\n"] * 2)
+      body.close
     end
 
     it "is released and its response aborted once max_outbox events wait for a slow client" do
       body = post({ query: subscription }, max_outbox: 2).last
       3.times { trigger("x") }
       expect(handlers).to be_empty
-      expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Overflow)
+      expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
     end
   end
 
