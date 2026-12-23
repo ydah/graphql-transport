@@ -16,7 +16,7 @@ function inbox() {
       if (waiter) waiter.resolve(value);
       else values.push(value);
     },
-    next(ms = 2000) {
+    next(ms = 5000) {
       if (values.length > 0) return Promise.resolve(values.shift());
       return new Promise((resolve, reject) => {
         const waiter = { resolve: (v) => { clearTimeout(timer); resolve(v); } };

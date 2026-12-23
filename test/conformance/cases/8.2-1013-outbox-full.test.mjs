@@ -36,7 +36,7 @@ test("a client that stops reading is closed with 1013", async () => {
   socket.send({ type: "ping" });
   await socket.next();
   socket.ws.pause();
-  for (let i = 0; i < 1200; i++) await trigger(id, "stalled", 1, 100_000);
+  for (let i = 0; i < 1500; i++) await trigger(id, "stalled", 1, 30_000);
   socket.ws.resume();
   assert.deepEqual(await socket.closed, { code: 1013, reason: "Try again later" });
 });

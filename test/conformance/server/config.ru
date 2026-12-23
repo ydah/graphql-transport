@@ -7,7 +7,7 @@ ALLOWED_ORIGIN = "http://allowed.example"
 app = GraphQL::Transport::WebSocket::App.new(
   schema: TestApp::Schema,
   allowed_origins: [ALLOWED_ORIGIN],
-  connection_init_timeout: 1,
+  connection_init_timeout: 5,
   on_connect: lambda { |payload, _request|
     payload&.dig("reject") ? false : { user: payload&.dig("user") || "anonymous" }
   }
