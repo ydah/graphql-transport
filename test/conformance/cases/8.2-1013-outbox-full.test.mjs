@@ -26,3 +26,17 @@ test("max_outbox messages in one burst are all delivered", async () => {
   for (let i = 0; i < 1000; i++) assert.equal((await socket.next()).type, "next");
   socket.ws.close();
 });
+
+// Every trigger is its own request, so the writer runs in between and only the network holds the messages back.
+test("a client that stops reading is closed with 1013", async () => {
+  const id = uniqueId("stalled");
+  const socket = raw();
+  await socket.init();
+  socket.send({ id: "1", type: "subscribe", payload: { query: `subscription { postUpdated(id: "${id}") { post { title } } }` } });
+  socket.send({ type: "ping" });
+  await socket.next();
+  socket.ws.pause();
+  for (let i = 0; i < 1200; i++) await trigger(id, "stalled", 1, 100_000);
+  socket.ws.resume();
+  assert.deepEqual(await socket.closed, { code: 1013, reason: "Try again later" });
+});

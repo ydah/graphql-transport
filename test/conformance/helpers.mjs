@@ -56,8 +56,8 @@ export function subscribe(c, payload) {
 // Waits until the server has read everything sent before: messages on one connection are handled in order.
 export const settle = (c) => execute(c, { query: "{ ping }" });
 
-export async function trigger(id, title, count = 1) {
-  const response = await fetch(`${HTTP}/trigger?id=${encodeURIComponent(id)}&title=${encodeURIComponent(title)}&count=${count}`);
+export async function trigger(id, title, count = 1, padding = 0) {
+  const response = await fetch(`${HTTP}/trigger?id=${encodeURIComponent(id)}&title=${encodeURIComponent(title)}&count=${count}&padding=${padding}`);
   if (!response.ok) throw new Error(`trigger failed: ${response.status}`);
 }
 

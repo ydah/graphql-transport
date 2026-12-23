@@ -65,17 +65,18 @@ module GraphQL
 
         # Keeps reading after the server closed, until the client answers with its close frame.
         def read_loop
-          while (frame = @socket.read)
-            dispatch(frame) unless @state == :closed
+          loop do
+            frame = @socket.read or break
+            dispatch(Message.parse(frame)) unless @state == :closed
+          rescue Message::Invalid => e
+            close(4400, e.message)
           end
         rescue *Outbox::DISCONNECTED
           nil
         end
 
-        def dispatch(frame)
-          handle(Message.parse(frame, max_bytes: @config.max_message_bytes))
-        rescue Message::Invalid => e
-          close(4400, e.message)
+        def dispatch(message)
+          handle(message)
         rescue StandardError => e
           Console.error(self, e)
           close(4500, "Internal server error")

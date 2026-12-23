@@ -25,6 +25,7 @@ class FakeSocket
   def read = @inbound.pop
   def write(text) = @outbound << JSON.parse(text)
   def flush = nil
+  def drain = nil
 
   def send_close(code, reason) = @outbound << { "close" => [code, reason] }
 

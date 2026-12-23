@@ -8,7 +8,7 @@ module GraphQL
       # The only writer of a socket. Messages from any fiber go through the queue,
       # so frames written by concurrent operations never interleave.
       class Outbox
-        DISCONNECTED = [Protocol::WebSocket::ClosedError, EOFError, IOError, Errno::ECONNRESET, Errno::EPIPE].freeze
+        DISCONNECTED = [::Protocol::WebSocket::ProtocolError, EOFError, IOError, Errno::ECONNRESET, Errno::EPIPE].freeze
 
         def initialize(socket, max:)
           @socket = socket
@@ -38,6 +38,7 @@ module GraphQL
           while (message = @queue.pop)
             @socket.write(JSON.generate(message))
             @socket.flush
+            @socket.drain
           end
           @socket.send_close(*@close_frame)
         rescue *DISCONNECTED

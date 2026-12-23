@@ -249,12 +249,6 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
                                    "payload" => [{ "message" => "Too many operations" }])
     end
 
-    it "closes with 4400 when a message exceeds max_message_bytes" do
-      socket = acknowledged(max_message_bytes: 100)
-      subscribe(socket, "1", "{ ping } # #{"x" * 100}")
-      expect(socket.receive).to eq("close" => [4400, "Message exceeds 100 bytes"])
-    end
-
     it "answers an operation type outside allowed_operations with an error" do
       socket = acknowledged(allowed_operations: %i[subscription])
       subscribe(socket, "1", "{ ping }")

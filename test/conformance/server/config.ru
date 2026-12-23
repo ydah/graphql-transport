@@ -15,9 +15,10 @@ app = GraphQL::Transport::WebSocket::App.new(
 
 trigger = lambda do |env|
   params = Rack::Utils.parse_query(env["QUERY_STRING"])
+  title = params["title"] + ("x" * Integer(params.fetch("padding", "0")))
   Integer(params.fetch("count", "1")).times do
     TestApp::Schema.subscriptions.trigger(:post_updated, { id: params["id"] },
-                                          { "id" => params["id"], "title" => params["title"] })
+                                          { "id" => params["id"], "title" => title })
   end
   [200, { "content-type" => "text/plain" }, ["ok"]]
 end

@@ -30,17 +30,34 @@ module GraphQL
         def call(env)
           return text_response(403, "Forbidden") unless origin_allowed?(env["HTTP_ORIGIN"])
 
-          response = Async::WebSocket::Adapters::Rack.open(env, protocols: [PROTOCOL]) do |socket|
-            if socket.protocol == PROTOCOL
-              Session.new(socket, Rack::Request.new(env), @config).run
-            else
-              socket.close(4406, "Subprotocol not acceptable")
-            end
+          unless Async::WebSocket::Adapters::Rack.websocket?(env)
+            return text_response(426, "WebSocket upgrade required")
           end
-          response || text_response(426, "WebSocket upgrade required")
+
+          upgrade(env)
         end
 
         private
+
+        # Async::WebSocket::Adapters::Rack.open, except that it lets Connection wrap the stream.
+        def upgrade(env)
+          request = ::Protocol::Rack::Request[env]
+          protocol = PROTOCOL if request.headers["sec-websocket-protocol"]&.include?(PROTOCOL)
+          response = Async::WebSocket::Response.for(request, protocol: protocol) do |stream|
+            socket = Connection.new(stream, protocol, max_message_bytes: @config.max_message_bytes)
+            serve(socket, env)
+          ensure
+            socket&.close
+            stream.close
+          end
+          ::Protocol::Rack::Adapter.make_response(env, response)
+        end
+
+        def serve(socket, env)
+          return socket.close(4406, "Subprotocol not acceptable") unless socket.protocol
+
+          Session.new(socket, Rack::Request.new(env), @config).run
+        end
 
         # Middleware such as Rails' may modify the response, so it must not be shared.
         def text_response(status, body) = [status, { "content-type" => "text/plain" }, [body]]

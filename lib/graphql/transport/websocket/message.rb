@@ -23,9 +23,8 @@ module GraphQL
           "complete" => ->(message) { id?(message) }
         }.freeze
 
-        def self.parse(frame, max_bytes:)
+        def self.parse(frame)
           raise Invalid, "Binary frames are not supported" unless frame.is_a?(Protocol::WebSocket::TextMessage)
-          raise Invalid, "Message exceeds #{max_bytes} bytes" if frame.buffer.bytesize > max_bytes
 
           message = JSON.parse(frame.buffer)
           validator = VALIDATORS[message["type"]] if message.is_a?(Hash)
