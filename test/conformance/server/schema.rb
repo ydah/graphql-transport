@@ -93,12 +93,16 @@ module TestApp
 
   # Fields backed by instance methods need resolve_legacy_instance_method under Execution::Next.
   class Schema < GraphQL::Schema
+    broker = case ENV.fetch("BROKER_URL", nil)
+             when nil then GraphQL::Transport::Broker::Memory.new
+             when /\Aredis/ then GraphQL::Transport::Broker::Redis.new(url: ENV.fetch("BROKER_URL"))
+             else GraphQL::Transport::Broker::PostgreSQL.new(url: ENV.fetch("BROKER_URL"))
+             end
+
     query QueryType
     mutation MutationType
     subscription SubscriptionType
-    use GraphQL::Transport::Subscriptions,
-        broadcast: true,
-        broker: ENV["REDIS_URL"] ? GraphQL::Transport::Broker::Redis.new(url: ENV["REDIS_URL"]) : GraphQL::Transport::Broker::Memory.new
+    use GraphQL::Transport::Subscriptions, broadcast: true, broker: broker
     use GraphQL::Execution::Next, as_default: true if ENV["EXECUTION_NEXT"] == "1"
   end
 end

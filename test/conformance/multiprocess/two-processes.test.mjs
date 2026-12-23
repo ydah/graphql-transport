@@ -25,7 +25,7 @@ test("every connection across 2 Falcon processes receives the event once", async
   const id = uniqueId("multiprocess");
   const subs = connections.map((c) => subscribe(c, { query: `subscription { postUpdated(id: "${id}") { post { id title } } }` }));
   await Promise.all(connections.map(settle));
-  await sleep(300); // SUBSCRIBE reaches Redis after the subscription is registered
+  await sleep(300); // SUBSCRIBE reaches Redis, or LISTEN PostgreSQL, after the subscription is registered
 
   execFileSync("bundle", ["exec", "ruby", "test/conformance/server/trigger.rb", id, "from-job"], { stdio: "inherit" });
 

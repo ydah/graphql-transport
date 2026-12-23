@@ -3,6 +3,7 @@
 module GraphQL
   module Transport
     module Broker
+      autoload :PostgreSQL, "graphql/transport/broker/postgresql"
       autoload :Redis, "graphql/transport/broker/redis"
 
       # Delivers serialized events between processes. Payloads are Strings.

@@ -1,0 +1,70 @@
+# frozen_string_literal: true
+
+require "async"
+require "console"
+
+module GraphQL
+  module Transport
+    module Broker
+      # A broker with a server between the processes. One task per process receives every event and reconnects with
+      # backoff. Delivery is at most once: events published while its connection is down are lost.
+      # Subclasses connect in #connect, wait for one event in #receive ([channel, payload], or nil for anything else),
+      # and raise one of #errors when the connection fails.
+      class Remote < Base
+        MAX_RECONNECT_DELAY = 30
+
+        def initialize
+          super
+          @handlers = {}
+          @listener = nil
+        end
+
+        def subscribe(channel, &handler)
+          @handlers[channel] = handler
+          start_listener unless @listener
+        end
+
+        def unsubscribe(channel)
+          @handlers.delete(channel)
+        end
+
+        def close
+          @listener&.stop
+          @listener = nil
+          disconnect
+        end
+
+        private
+
+        # Not a child of the current request's task: the listener serves every session in the process.
+        def start_listener
+          scheduler = Fiber.scheduler or raise GraphQL::Error, "#{self.class} must subscribe inside an Async reactor"
+          @listener = Async::Task.run(scheduler, transient: true, annotation: "graphql-transport listener") { listen }
+        end
+
+        def listen
+          delay = 1
+          reconnecting = false
+          loop do
+            connect
+            Instrumentation.instrument("broker", { event: :reconnect }) if reconnecting
+            delay = 1
+            loop { dispatch(*receive) }
+          rescue *errors => e
+            Console.warn(self, "Subscriber connection lost, reconnecting in #{delay}s", e)
+            disconnect
+            reconnecting = true
+            sleep delay
+            delay = [delay * 2, MAX_RECONNECT_DELAY].min
+          end
+        end
+
+        def dispatch(channel = nil, payload = nil)
+          @handlers[channel]&.call(payload)
+        rescue StandardError => e
+          Console.error(self, "Handler for #{channel} failed", e)
+        end
+      end
+    end
+  end
+end

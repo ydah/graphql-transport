@@ -1,0 +1,86 @@
+# frozen_string_literal: true
+
+require "pg"
+require_relative "remote"
+
+module GraphQL
+  module Transport
+    module Broker
+      # PostgreSQL LISTEN / NOTIFY. Every topic shares one channel, because channel names are limited to 63 bytes, so
+      # each process receives every event and drops those without a subscriber.
+      class PostgreSQL < Remote
+        class PayloadTooLarge < GraphQL::Error; end
+
+        CHANNEL = "graphql_transport"
+        MAX_BYTES = 7999 # NOTIFY refuses 8000
+
+        # Takes a connection URL, the options of PG.connect, or both.
+        def initialize(url: nil, **options)
+          super()
+          @arguments = [*url, { client_encoding: "UTF8", **options }]
+          @publish_lock = Thread::Mutex.new
+          @publisher = @subscriber = nil
+        end
+
+        def publish(channel, payload)
+          message = "#{channel.bytesize}:#{channel}#{payload}"
+          if message.bytesize > MAX_BYTES
+            raise PayloadTooLarge, "the event takes #{message.bytesize} bytes, but NOTIFY takes at most #{MAX_BYTES}"
+          end
+
+          @publish_lock.synchronize { notify(message) }
+        end
+
+        def close
+          super
+          @publish_lock.synchronize { close_publisher }
+        end
+
+        private
+
+        def errors = [PG::Error]
+
+        def connect
+          @subscriber = PG.connect(*@arguments)
+          @subscriber.exec("LISTEN #{CHANNEL}")
+        end
+
+        def disconnect
+          @subscriber&.close
+          @subscriber = nil
+        end
+
+        def receive
+          message = nil
+          @subscriber.wait_for_notify { |_channel, _pid, extra| message = extra }
+          size, rest = message.to_s.split(":", 2)
+          return unless rest # someone else's NOTIFY on this channel
+
+          [rest.byteslice(0, size.to_i), rest.byteslice(size.to_i..)]
+        end
+
+        # Not retried, since the event may have been sent; the next one gets a new connection.
+        def notify(message)
+          discard_publisher if @publisher && @publisher_pid != Process.pid
+          @publisher_pid = Process.pid
+          @publisher ||= PG.connect(*@arguments)
+          @publisher.exec_params("SELECT pg_notify($1, $2)", [CHANNEL, message])
+        rescue PG::ConnectionBad, PG::UnableToSend
+          close_publisher
+          raise
+        end
+
+        # After a fork the socket still belongs to the parent, and finishing the connection would end the parent's.
+        def discard_publisher
+          @publisher.socket_io.reopen(IO::NULL)
+          @publisher = nil
+        end
+
+        def close_publisher
+          @publisher&.close
+          @publisher = nil
+        end
+      end
+    end
+  end
+end

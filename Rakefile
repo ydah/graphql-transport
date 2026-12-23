@@ -42,17 +42,19 @@ def wait_for_port(port, timeout: 30)
   end
 end
 
-desc "Run the graphql-ws conformance tests against Falcon (needs Node and Redis)"
+desc "Run the graphql-ws conformance tests against Falcon (needs Node, Redis and PostgreSQL)"
 task :conformance do
   redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379")
+  postgres_url = ENV.fetch("POSTGRES_URL", "postgresql:///graphql_transport_test")
   [
     ["default execution", {}, 1, "cases"],
     ["Execution::Next", { "EXECUTION_NEXT" => "1" }, 1, "cases"],
-    ["Redis broker across 2 processes", { "REDIS_URL" => redis_url }, 2, "multiprocess"]
+    ["Redis broker across 2 processes", { "BROKER_URL" => redis_url }, 2, "multiprocess"],
+    ["PostgreSQL broker across 2 processes", { "BROKER_URL" => postgres_url }, 2, "multiprocess"]
   ].each_with_index do |(label, env, count, dir), index|
     puts "== conformance: #{label}"
     with_falcon(env: env, count: count, log: "tmp/conformance-#{index}.log") do |url|
-      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url), "node", "--test", "test/conformance/#{dir}/*.test.mjs")
+      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url), "node", "--test", "--test-force-exit", "test/conformance/#{dir}/*.test.mjs")
     end
   end
 end
