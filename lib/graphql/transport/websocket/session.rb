@@ -19,7 +19,7 @@ module GraphQL
           @config = config
           @outbox = Outbox.new(socket, max: config.max_outbox)
           @barrier = Async::Barrier.new
-          @state = :awaiting_init # -> :acknowledged -> :closed
+          @state = :awaiting_init # -> :connecting (on_connect runs) -> :acknowledged -> :closed
           @operations = {} # operation id => Operation
           @context = nil
           @close_code = nil
@@ -94,6 +94,7 @@ module GraphQL
         def connection_init(message)
           return close(4429, "Too many initialisation requests") unless @state == :awaiting_init
 
+          @state = :connecting
           context = Instrumentation.instrument("connect") do |event|
             @config.on_connect.call(message["payload"], @request).tap do |result|
               event[:accepted] = result ? true : false

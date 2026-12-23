@@ -164,6 +164,17 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive).to eq("close" => [4408, "Connection initialisation timeout"])
     end
 
+    it "does not time out while on_connect is still deciding" do
+      on_connect = lambda do |_payload, _request|
+        sleep 0.2
+        {}
+      end
+      socket = start(connection_init_timeout: 0.1, on_connect: on_connect)
+      2.times { socket.send_json(type: "connection_init") }
+      expect(socket.receive).to eq("type" => "connection_ack")
+      expect(socket.receive).to eq("close" => [4429, "Too many initialisation requests"])
+    end
+
     it "4500 when a resolver raises a Ruby exception" do
       socket = acknowledged
       subscribe(socket, "1", "{ boom }")
