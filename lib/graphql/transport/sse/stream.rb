@@ -22,7 +22,11 @@ module GraphQL
           @events = Thread::Queue.new
           @subscription_id = nil
           @aborted = nil
+          Stats.add(self)
         end
+
+        def operation_count = 1
+        def outbox_size = @events.size
 
         def run(payload, context:, allowed:)
           context = context.merge(transport: { session: self, operation_id: nil })
@@ -62,6 +66,7 @@ module GraphQL
         # The server calls this when the response is over, whether it completed or the client went away.
         def close(_error = nil)
           @events.close
+          Stats.delete(self)
           @shutdown.delete(self)
           @config.schema.subscriptions.delete_subscription(@subscription_id) if @subscription_id
         end
@@ -73,6 +78,7 @@ module GraphQL
 
           @events << COMPLETE
           @events.close
+          Stats.delete(self)
         end
 
         # Ends the response without its last chunk, so that the client sees a lost connection and not a completion.

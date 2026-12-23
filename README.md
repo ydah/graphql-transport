@@ -135,6 +135,15 @@ When ActiveSupport::Notifications is loaded, these events are published:
 
 The SSE endpoint publishes no `connect` and `disconnect`. Queries and variables are never logged.
 
+`GraphQL::Transport.stats` returns what the current process is serving, for a metrics endpoint for example. Each Falcon process has its own numbers.
+
+```ruby
+GraphQL::Transport.stats
+# => { connections: 120, operations: 240, topics: 35, max_outbox_size: 2 }
+```
+
+`connections` counts WebSockets and SSE responses, `topics` counts the topics with at least one subscriber, and `max_outbox_size` is the number of messages waiting on the connection where most are waiting. Compare it with `max_outbox:`.
+
 ## Supported versions
 
 | Dependency | Versions |

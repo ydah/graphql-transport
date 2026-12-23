@@ -18,7 +18,10 @@ module GraphQL
         @broker = broker
         @queries = {} # subscription id => GraphQL::Query
         @events = {} # topic => { fingerprint => { event => true } }, so that removing one takes constant time
+        Stats.track(self)
       end
+
+      def topic_count = @events.size
 
       def write_subscription(query, events)
         transport = query.context[:transport] or

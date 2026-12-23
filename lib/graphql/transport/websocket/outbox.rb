@@ -15,7 +15,8 @@ module GraphQL
           @close_frame = nil
         end
 
-        def full? = @queue.size >= @max
+        def size = @queue.size
+        def full? = size >= @max
 
         def push(message)
           @queue << message unless @queue.closed?

@@ -367,9 +367,9 @@ ActiveSupport::Notifications があれば、次のイベントを発行する。
 | `operation.graphql_transport` | 操作の種類、操作名、所要時間 |
 | `deliver.graphql_transport` | トピック、配信した件数、所要時間 |
 | `disconnect.graphql_transport` | close コード、接続の継続時間 |
-| `broker.graphql_transport` | 再接続、受信の遅延 |
+| `broker.graphql_transport` | 再接続 |
 
-`GraphQL::Transport.stats` で、接続数、操作の数、トピックの数、送信キューの最大長を返す。v0.1 では未実装である（作業手順書の手順 3 の 11 はイベントの発行だけを求めている）。`broker.graphql_transport` も、v0.1 は再接続（`event: :reconnect`）だけを発行し、受信の遅延は測っていない。
+`GraphQL::Transport.stats` で、そのプロセスの接続数（WebSocket と SSE）、操作の数、トピックの数、送信キューの最大長を返す（2026-12-23 に実装）。`broker.graphql_transport` は再接続（`event: :reconnect`）だけを発行する。受信の遅延は測らない。発行したプロセスと受信したプロセスのホストが違うと、時計のずれが遅延に混ざるためである。
 
 サーバーの停止時には、各 Session に 1001（Going Away）を送ってから閉じる。graphql-ws のクライアントは 1001 なら再接続するので、ローリング再起動の間に購読が別のプロセスへ移る。
 
@@ -446,7 +446,7 @@ single connection mode は実装していない。HTTP/1.1 の接続の数の制
 | 版 | 内容 | 完了の条件 |
 |---|---|---|
 | v0.1 | graphql-transport-ws の全メッセージと close コード、Memory と Redis のブローカー、`on_connect`、Origin の検査、上限 | 適合テストと複数プロセスのテストが CI で成功する |
-| v0.2 | PostgreSQL のブローカー、`keepalive` と `revalidate_every`、停止時の 1001、計測、Puma での動作の調査結果 | 負荷試験の結果を README に載せる。2026-12-23 に、`GraphQL::Transport.stats` を除いて実装した |
+| v0.2 | PostgreSQL のブローカー、`keepalive` と `revalidate_every`、停止時の 1001、計測、Puma での動作の調査結果 | 負荷試験の結果を README に載せる。2026-12-23 に実装した（未リリース） |
 | v0.3 | GraphQL over SSE（distinct connections mode） | graphql-sse の公式クライアントで適合テストが成功する。2026-12-23 に実装した。single connection mode は、要望が出てから検討する（§14.1） |
 | v0.4（任意） | GraphQL over HTTP のエンドポイント | graphql-http の監査が CI で成功する[5][6] |
 

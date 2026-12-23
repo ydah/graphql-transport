@@ -28,6 +28,7 @@ module GraphQL
 
         def run
           started_at = now
+          Stats.add(self)
           @writer = @barrier.async { write_outbox }
           read_loop
         ensure
@@ -36,10 +37,13 @@ module GraphQL
           close(1000, "Normal Closure")
           wait_for_writer
           @barrier.stop
+          Stats.delete(self)
           Instrumentation.instrument("disconnect", { code: code, duration: now - started_at })
         end
 
         def shut_down = close(1001, "Going away")
+        def operation_count = @operations.size
+        def outbox_size = @outbox.size
 
         # payload is JSON text, which subscribers of a broadcast share.
         def deliver(operation_id, payload)

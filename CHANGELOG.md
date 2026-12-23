@@ -6,6 +6,7 @@
 - `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
 - `revalidate_every:` and `on_revalidate:`, which close a connection whose access was revoked
 - Connections close with 1001 when the server stops
+- `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed
 
