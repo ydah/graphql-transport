@@ -90,7 +90,7 @@ module GraphQL
 
       # Subscribers that share a fingerprint (broadcast: true) share one execution and its JSON.
       def deliver_once(events, object)
-        first = events.first
+        first = events.first or return 0 # delivering to other subscribers ended these
         result = execute_update(first.context[:subscription_id], first, object) or return 0
         payload = JSON.generate(result.to_h)
         events.each { |event| deliver_json(event.context[:subscription_id], payload) }
@@ -99,7 +99,7 @@ module GraphQL
         end
         events.size
       rescue StandardError => e
-        Console.error(self, "Failed to deliver #{first&.topic}", e)
+        Console.error(self, "Failed to deliver #{first.topic}", e)
         0
       end
     end

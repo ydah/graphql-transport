@@ -77,7 +77,8 @@ module GraphQL
 
           query, operation_name, variables = request.GET.values_at("query", "operationName", "variables")
           { "query" => query, "operationName" => operation_name, "variables" => variables && JSON.parse(variables) }
-        rescue JSON::ParserError, Rack::QueryParser::InvalidParameterError, Rack::QueryParser::ParameterTypeError
+        rescue JSON::ParserError, Rack::QueryParser::InvalidParameterError, Rack::QueryParser::ParameterTypeError,
+               Rack::QueryParser::ParamsTooDeepError
           nil
         end
 

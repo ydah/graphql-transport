@@ -122,6 +122,7 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
       bodies = ["", "{", "[]", "{}", '{"query":1}', '{"query":"{ ping }","variables":[]}', "{\"query\":\"\xFF\"}"]
       expect(bodies.map { |body| post(body).first }).to eq([400] * bodies.size)
       expect([get({}), get({ query: "{ ping }", variables: "{" })].map(&:first)).to eq([400, 400])
+      expect(get({ "a#{"[b]" * 200}" => "1" }).first).to eq(400)
     end
 
     it "answers 413 to a body over max_message_bytes" do

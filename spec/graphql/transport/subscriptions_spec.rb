@@ -39,4 +39,18 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     sleep 0.2
     expect(broker.handlers).to be_empty
   end
+
+  it "skips subscribers that delivering the same event to others has ended" do
+    ended = instance_double(GraphQL::Transport::WebSocket::Session, bind_subscription: nil, unbind_subscription: nil)
+    first = instance_double(GraphQL::Transport::WebSocket::Session, bind_subscription: nil)
+    ids = [[first, "title"], [ended, "id"]].map do |session, field|
+      schema.execute("subscription { postUpdated(id: \"1\") { post { #{field} } } }",
+                     context: { transport: { session: session, operation_id: "1" } }).context[:subscription_id]
+    end
+    allow(first).to receive(:deliver) { schema.subscriptions.delete_subscription(ids.last) }
+    allow(Console).to receive(:error)
+    schema.subscriptions.trigger(:post_updated, { id: "1" }, { "id" => "1", "title" => "t" })
+    expect(first).to have_received(:deliver).once
+    expect(Console).not_to have_received(:error)
+  end
 end
