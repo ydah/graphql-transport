@@ -2,6 +2,7 @@
 
 require "json"
 require "rack"
+require "stringio"
 
 module GraphQL
   module Transport
@@ -48,9 +49,12 @@ module GraphQL
       # A GET must not change anything, so it cannot run a mutation.
       def allowed_operations(request) = @config.allowed_operations - (request.get? ? %i[mutation] : [])
 
-      # One byte more than allowed is enough to tell that the body is too large.
+      # One byte more than allowed is enough to tell that the body is too large. The body goes back into the request for
+      # middleware: Rails reads it to report an error, and would report an empty one as a bad request instead.
       def read_body(request)
-        String.new((request.body&.read(@config.max_message_bytes + 1) if request.post?).to_s, encoding: "UTF-8")
+        body = (request.body&.read(@config.max_message_bytes + 1) if request.post?).to_s
+        request.set_header("rack.input", StringIO.new(body)) if request.post?
+        String.new(body, encoding: "UTF-8")
       end
 
       def parse(request, body)

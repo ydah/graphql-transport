@@ -12,6 +12,8 @@ module GraphQL
     # The tables are touched only from fibers of one thread, so they need no lock.
     class Subscriptions < GraphQL::Subscriptions
       CHANNEL_PREFIX = "graphql-transport:event:"
+      OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
+               "Active Job, require \"global_id/railtie\" in config/application.rb"
 
       def initialize(broker: Broker::Memory.new, **rest)
         super(**rest)
@@ -33,7 +35,11 @@ module GraphQL
       end
 
       def execute_all(event, object)
-        @broker.publish(CHANNEL_PREFIX + event.topic, GraphQL::Subscriptions::Serialize.dump(object))
+        payload = GraphQL::Subscriptions::Serialize.dump(object)
+        opaque = payload.include?('"#<') && find_opaque(object)
+        raise GraphQL::Error, "cannot send #{opaque.class} to subscribers: #{OPAQUE}" if opaque
+
+        @broker.publish(CHANNEL_PREFIX + event.topic, payload)
       end
 
       def deliver(subscription_id, result) = deliver_json(subscription_id, JSON.generate(result.to_h))
@@ -56,6 +62,14 @@ module GraphQL
       end
 
       private
+
+      # An object that Serialize does not know turns into the text "#<Post:0x...>" without an error.
+      def find_opaque(object)
+        children = object.is_a?(Hash) ? object.values : Array.try_convert(object) # converts a relation too
+        return children.lazy.filter_map { |child| find_opaque(child) }.first if children
+
+        object if !object.is_a?(String) && GraphQL::Subscriptions::Serialize.dump(object).start_with?('"#<')
+      end
 
       def deliver_json(subscription_id, payload)
         query = @queries[subscription_id] or return

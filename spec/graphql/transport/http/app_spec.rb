@@ -21,6 +21,13 @@ RSpec.describe GraphQL::Transport::HTTP::App do
 
   def json(response) = JSON.parse(response.last.join)
 
+  it "leaves the body readable for middleware that reports an error of the schema" do
+    env = Rack::MockRequest.env_for("/", method: "POST", input: JSON.generate({ query: "{ boom }" }),
+                                         "CONTENT_TYPE" => "application/json")
+    expect { app.call(env) }.to raise_error("boom")
+    expect(env["rack.input"].read).to eq('{"query":"{ boom }"}')
+  end
+
   it "answers a query and a mutation with the context on_connect returned" do
     status, headers, = response = post({ query: "{ viewer }" })
     expect([status, headers["content-type"], json(response)])

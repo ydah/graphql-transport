@@ -141,7 +141,7 @@ For subscriptions that need a result of their own per subscriber, `use GraphQL::
 | `GraphQL::Transport::Broker::Redis.new(url:, **redis_client_options)` | Several processes or hosts | At most once |
 | `GraphQL::Transport::Broker::PostgreSQL.new(url:, **pg_connect_options)` | Several processes or hosts, without Redis | At most once |
 
-Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record.
+Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record. A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so clients that were connected have to subscribe again.
 
 Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. If a client must not miss updates, have it re-query the current state when it reconnects.
 

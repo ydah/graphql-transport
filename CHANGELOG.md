@@ -15,6 +15,7 @@
 - The result of a broadcast subscription is serialized once for all its subscribers
 - Removing a subscription no longer takes time proportional to the subscribers of its topic
 - A request whose `extensions` is not an object is invalid
+- `trigger` raises for an object without a GlobalID or a JSON form. Subscribers used to receive the text `#<Post:0x...>` in its place
 - A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408
 
 ### Fixed

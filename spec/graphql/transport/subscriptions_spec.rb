@@ -21,6 +21,16 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
   end
 
+  it "refuses to trigger with an object that would reach subscribers as its to_s" do
+    opaque = Class.new { def self.name = "Post" }.new
+    [opaque, { post: opaque }, [1, { "a" => [opaque] }], Struct.new(:id).new(1)].each do |object|
+      expect { schema.subscriptions.trigger(:post_updated, { id: "1" }, object) }
+        .to raise_error(GraphQL::Error, /cannot send .+ to subscribers: it has neither a GlobalID nor a JSON form/)
+    end
+    fine = { "title" => "#<text>", at: Time.now, list: [nil, 1.5, :symbol] }
+    expect { schema.subscriptions.trigger(:post_updated, { id: "1" }, fine) }.not_to raise_error
+  end
+
   it "releases a subscription completed while the broker is still subscribing to its topic" do
     socket = acknowledged(schema: schema)
     subscribe_post(socket, "1", "early-complete")
