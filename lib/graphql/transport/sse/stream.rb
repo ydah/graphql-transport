@@ -22,7 +22,11 @@ module GraphQL
           @events = Thread::Queue.new
           @subscription_id = nil
           @aborted = nil
+        end
+
+        def open
           Stats.add(self)
+          self
         end
 
         def operation_count = 1
@@ -45,12 +49,7 @@ module GraphQL
           complete
         end
 
-        def deliver(_operation_id, payload)
-          return if @events.closed?
-          return abort_with("the client reads too slowly") if @events.size >= @config.max_outbox
-
-          @events << "event: next\ndata: #{payload}\n\n"
-        end
+        def deliver(_operation_id, payload) = push("event: next\ndata: #{payload}\n\n")
 
         # The comment keeps proxies from timing out, and over HTTP/1 it is what reveals that the client has gone.
         def read
@@ -72,6 +71,13 @@ module GraphQL
         end
 
         private
+
+        def push(event)
+          return if @events.closed?
+          return abort_with("the client reads too slowly") if @events.size >= @config.max_outbox
+
+          @events << event
+        end
 
         def complete
           return if @events.closed?

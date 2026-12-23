@@ -1,0 +1,118 @@
+# frozen_string_literal: true
+
+require "securerandom"
+
+module GraphQL
+  module Transport
+    module SSE
+      # The "single connection mode" of the graphql-sse protocol: PUT reserves a stream and returns its token, GET opens
+      # it, POST runs an operation whose results it carries, and DELETE ends an operation.
+      # The streams live in this process, so every request of a client has to reach the same one.
+      class SingleConnection
+        include Endpoint
+
+        RESERVATION_TIMEOUT = 30 # seconds a client may take to open the stream it reserved
+
+        def initialize(config, shutdown)
+          @config = config
+          @shutdown = shutdown
+          @reserved = {} # token => [SharedStream, when the reservation expires], oldest first
+          @open = {} # token => SharedStream
+        end
+
+        def handles?(request) = request.put? || request.delete? || !token(request).nil?
+
+        def call(request)
+          expire_reservations
+          return reserve(request) if request.put?
+
+          token = token(request)
+          stream = @open[token] || @reserved[token]&.first or return failure(404, "Stream not found")
+          return stream_events(token, stream) if request.get?
+          return stop(request, stream) if request.delete?
+
+          run(request, stream)
+        end
+
+        private
+
+        # An EventSource cannot send headers.
+        def token(request)
+          request.get_header("HTTP_X_GRAPHQL_EVENT_STREAM_TOKEN") || query_parameter(request, "token")
+        end
+
+        def query_parameter(request, name)
+          value = request.GET[name]
+          value if value.is_a?(String)
+        rescue *INVALID_QUERY
+          nil
+        end
+
+        def reserve(request)
+          return text_response(403, "Forbidden") unless @config.on_connect.call(nil, request)
+
+          token = SecureRandom.urlsafe_base64(32)
+          stream = SharedStream.new(@config, @shutdown) do
+            @reserved.delete(token)
+            @open.delete(token)
+          end
+          @reserved[token] = [stream, now + RESERVATION_TIMEOUT]
+          text_response(201, token, "cache-control" => "no-store")
+        end
+
+        def stream_events(token, stream)
+          return failure(409, "Stream already open") if @open.key?(token)
+
+          @reserved.delete(token)
+          @open[token] = stream
+          [200, App::HEADERS.dup, stream.open]
+        end
+
+        def stop(request, stream)
+          id = query_parameter(request, "operationId") or return failure(400, "Operation ID is missing")
+          stream.stop(id)
+          text_response(200, "")
+        end
+
+        def run(request, stream)
+          with_payload(request) do |payload|
+            next failure(400, "Invalid GraphQL request") unless payload
+
+            id = payload.dig("extensions", "operationId")
+            next failure(400, "Operation ID is missing") unless id.is_a?(String) && !id.empty?
+
+            context = @config.on_connect.call(nil, request) or next text_response(403, "Forbidden")
+            # Only now, because on_connect may switch to another request's fiber.
+            refuse_operation(stream, id) || execute(stream, id, payload, context)
+          end
+        end
+
+        def refuse_operation(stream, id)
+          return failure(409, "Operation with ID already exists") if stream.operation?(id)
+
+          failure(429, "Too many operations") if stream.operation_count >= @config.max_operations_per_connection
+        end
+
+        def execute(stream, id, payload, context)
+          response = stream.run(id, payload, context: context, allowed: @config.allowed_operations)
+          response ? json_response(400, response) : text_response(202, "")
+        end
+
+        def failure(status, message) = json_response(status, { errors: [{ message: message }] })
+
+        def json_response(status, body)
+          [status, { "content-type" => "application/json; charset=utf-8" }, [JSON.generate(body)]]
+        end
+
+        # Here rather than on a timer: without further requests there is nothing that could pile up.
+        def expire_reservations
+          while (stream, expires_at = @reserved.first&.last) && expires_at <= now
+            stream.close
+          end
+        end
+
+        def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+    end
+  end
+end

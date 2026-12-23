@@ -414,20 +414,27 @@ graphql-sse のプロトコル[4]のうち、distinct connections mode を実装
 
 `revalidate_every` と、接続と切断の計測イベントは、SSE にはまだない。
 
-### 14.1 single connection mode（未実装）
+### 14.1 single connection mode
 
-single connection mode は実装していない。HTTP/1.1 の接続の数の制限を避けるためのモードで、HTTP/2 では要らないからである。操作の要求とストリームが別のプロセスに届くと、プロセスをまたぐ振り分けも要る。実装するときは、参照実装（graphql-sse 2.6.4 の lib/handler.js）の次の応答に合わせる。
+HTTP/1.1 の接続の数の制限を避けるためのモードで、`single_connection: true` のときだけ有効にする（2026-12-23 に実装）。1 つのクライアントのすべての操作の結果を、1 本のストリーム（`SSE::SharedStream`）で送る。
+
+ストリームは、予約を受けたプロセスのメモリーにある。操作の要求が別のプロセスに届くと 404 になるので、クライアントのすべての要求を同じプロセスに届けてもらう必要がある。ブローカーを使ってプロセスをまたぐ振り分けもできるが、HTTP/2 にすればこのモード自体が要らなくなるので、実装していない。既定で無効にしているのも、複数プロセスの構成で気づかずに使うと壊れるからである。
+
+応答は、参照実装（graphql-sse 2.6.4 の lib/handler.js）に合わせた。
 
 | 要求 | 条件 | 応答 |
 |---|---|---|
-| `PUT`（予約） | `Accept` が `*/*` か `text/plain` | 201、本文にトークン |
-| `PUT` | すでに予約済み | 409 |
+| `PUT`（予約） | — | 201、本文に新しいトークン。`on_connect` が false か nil なら 403 |
 | `GET`（ストリームを開く） | トークンあり | 200、`text/event-stream` |
 | `GET` | すでにストリームが開いている | 409 |
 | `POST`（操作） | トークンあり、`extensions.operationId` あり | 202。結果は開いているストリームで送る |
 | `POST` | `operationId` がない | 400 |
 | `POST` | 同じ `operationId` が実行中 | 409 |
 | `DELETE` | `?operationId=` を指定 | 200。トークンのストリームがなければ 404 |
+| `POST` | 検証のエラーなどで実行されなかった | 400、本文にエラー。ストリームには何も送らない |
+| `POST` | 実行中の操作が `max_operations_per_connection` 個ある | 429（参照実装にはない） |
+
+予約から 30 秒以内にストリームが開かれなければ、予約を捨てる。タイマーは使わず、このモードの次の要求が来たときに調べる。
 
 トークンは `X-GraphQL-Event-Stream-Token` ヘッダーか、`token` クエリパラメータで受け取る。イベントは `next` と `complete` で、`data` に `{ id, payload }` と `{ id }` を入れる。
 
@@ -462,7 +469,7 @@ Async の reactor を使わないので、この部品だけなら Falcon は要
 |---|---|---|
 | v0.1 | graphql-transport-ws の全メッセージと close コード、Memory と Redis のブローカー、`on_connect`、Origin の検査、上限 | 適合テストと複数プロセスのテストが CI で成功する |
 | v0.2 | PostgreSQL のブローカー、`keepalive` と `revalidate_every`、停止時の 1001、計測、Puma での動作の調査結果 | 負荷試験の結果を README に載せる。2026-12-23 に実装した（未リリース） |
-| v0.3 | GraphQL over SSE（distinct connections mode） | graphql-sse の公式クライアントで適合テストが成功する。2026-12-23 に実装した。single connection mode は、要望が出てから検討する（§14.1） |
+| v0.3 | GraphQL over SSE（distinct connections mode） | graphql-sse の公式クライアントで適合テストが成功する。2026-12-23 に実装した。single connection mode も同じ日に実装した（§14.1） |
 | v0.4（任意） | GraphQL over HTTP のエンドポイント | graphql-http の監査が CI で成功する[5][6]。2026-12-23 に実装した（§14.2） |
 
 v0.1 の時点で、CI（`.github/workflows/main.yml`）と公開（`.github/workflows/release.yml`）のワークフローは作ったが、まだ一度も実行していない。v0.1 の完了の条件は、手元での `bundle exec rake conformance` の成功で代えている。release.yml は 2026-12-20 に rubygems/release-gem の README と照らし合わせ、`rubygems/release-gem@v1`、`permissions` の `contents: write` と `id-token: write`、checkout の `persist-credentials: false` に合わせた。RubyGems の Trusted Publishing はまだ設定していない。

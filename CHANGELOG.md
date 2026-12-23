@@ -2,7 +2,7 @@
 
 ### Added
 
-- `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol
+- `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol, and with `single_connection: true` in its single connection mode
 - `GraphQL::Transport::HTTP::App`, GraphQL over HTTP for queries and mutations
 - `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
 - `revalidate_every:` and `on_revalidate:`, which close a connection whose access was revoked

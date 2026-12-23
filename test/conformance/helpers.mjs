@@ -54,7 +54,7 @@ export function subscribe(c, payload) {
   return { next: (ms) => received.next(ms), get pending() { return received.pending; }, done, dispose };
 }
 
-// The official graphql-sse client in its distinct connections mode, the only one the server implements.
+// The official graphql-sse client, in its distinct connections mode unless singleConnection is set.
 export function sseClient(options = {}) {
   return createSSEClient({ url: `${HTTP}/graphql/stream`, retryAttempts: 0, ...options });
 }

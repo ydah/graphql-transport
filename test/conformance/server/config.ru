@@ -46,8 +46,20 @@ subscribers = lambda do |env|
   [200, { "content-type" => "text/plain" }, [events.fetch(topic, {}).values.sum(&:size).to_s]]
 end
 
+sse_single = GraphQL::Transport::SSE::App.new(
+  schema: TestApp::Schema,
+  allowed_origins: [ALLOWED_ORIGIN],
+  keepalive: 1,
+  single_connection: true,
+  on_connect: lambda { |_payload, request|
+    user = request.get_header("HTTP_X_USER") || "anonymous"
+    user == "reject" ? false : { user: user }
+  }
+)
+
 map("/graphql") { run app }
 map("/graphql/stream") { run sse }
+map("/graphql/single") { run sse_single }
 map("/graphql/http") { run http }
 map("/subscribers") { run subscribers }
 map("/trigger") { run trigger }

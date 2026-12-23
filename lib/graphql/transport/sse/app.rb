@@ -4,17 +4,19 @@ require "rack"
 
 module GraphQL
   module Transport
-    # GraphQL over Server-Sent Events, in the "distinct connections mode" of the graphql-sse protocol: one request
-    # runs one operation, and its response streams the results.
+    # GraphQL over Server-Sent Events. In the "distinct connections mode" of the graphql-sse protocol one request runs
+    # one operation, and its response streams the results. SingleConnection adds the other mode.
     module SSE
       CONTENT_TYPE = "text/event-stream"
 
       Config = Data.define(
-        :schema, :allowed_origins, :on_connect, :keepalive, :max_message_bytes, :max_outbox, :allowed_operations
+        :schema, :allowed_origins, :on_connect, :keepalive, :max_message_bytes, :max_outbox, :allowed_operations,
+        :single_connection, :max_operations_per_connection
       ) do
         def initialize(
           schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} }, keepalive: 25,
-          max_message_bytes: 64 * 1024, max_outbox: 1000, allowed_operations: Execution::OPERATION_TYPES
+          max_message_bytes: 64 * 1024, max_outbox: 1000, allowed_operations: Execution::OPERATION_TYPES,
+          single_connection: false, max_operations_per_connection: 100
         )
           super
         end
@@ -32,11 +34,16 @@ module GraphQL
         def initialize(**)
           @config = Config.new(**)
           @shutdown = Shutdown.new
+          @single_connection = SingleConnection.new(@config, @shutdown) if @config.single_connection
+          @methods = @single_connection ? %w[GET POST PUT DELETE] : %w[GET POST]
         end
 
         def call(env)
           request = Rack::Request.new(env)
-          refusal = refuse(request) || refuse_accept(request) and return refusal
+          refusal = refuse(request, methods: @methods) and return refusal
+          return @single_connection.call(request) if @single_connection&.handles?(request)
+
+          refusal = refuse_accept(request) and return refusal
 
           with_payload(request) do |payload|
             next text_response(400, "Invalid GraphQL request") unless payload
@@ -56,7 +63,7 @@ module GraphQL
         end
 
         def stream(request, payload, context)
-          stream = Stream.new(@config, @shutdown)
+          stream = Stream.new(@config, @shutdown).open
           stream.run(payload, context: context, allowed: allowed_operations(request))
           ready = stream
         ensure

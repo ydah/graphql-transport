@@ -1,0 +1,108 @@
+# frozen_string_literal: true
+
+RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
+  let(:schema) do
+    Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      subscription TestApp::SubscriptionType
+      use GraphQL::Transport::Subscriptions
+    end
+  end
+  let(:options) { {} }
+  let(:app) do
+    GraphQL::Transport::SSE::App.new(schema: schema, allowed_origins: ["https://app.example"], single_connection: true,
+                                     on_connect: ->(_payload, _request) { { user: "alice" } }, **options)
+  end
+  let(:token) { request("PUT").last.first }
+  let(:subscription) { 'subscription { postUpdated(id: "1") { post { title } } }' }
+
+  def request(method, path = "/graphql", **headers)
+    app.call(Rack::MockRequest.env_for(path, { method: method }.merge(headers.transform_keys(&:to_s))))
+  end
+
+  def operate(id, query, token: self.token)
+    env = { method: "POST", input: JSON.generate({ query: query, extensions: { operationId: id } }),
+            "CONTENT_TYPE" => "application/json", "HTTP_X_GRAPHQL_EVENT_STREAM_TOKEN" => token }
+    app.call(Rack::MockRequest.env_for("/graphql", env))
+  end
+
+  def open = @body = request("GET", "/graphql?token=#{token}").last
+  def stop(id) = request("DELETE", "/graphql?operationId=#{id}", HTTP_X_GRAPHQL_EVENT_STREAM_TOKEN: token).first
+  def trigger(title) = schema.subscriptions.trigger(:post_updated, { id: "1" }, { "id" => "1", "title" => title })
+  def topics = schema.subscriptions.topic_count
+  def next_event(id, data) = "event: next\ndata: #{JSON.generate({ id: id, payload: { data: data } })}\n\n"
+  def complete(id) = "event: complete\ndata: #{JSON.generate({ id: id })}\n\n"
+  def updated(id, title) = next_event(id, { postUpdated: { post: { title: title } } })
+
+  after { @body&.close }
+
+  it "carries the events of every operation, also those from before the stream opened" do
+    expect(operate("q", "{ viewer }").first).to eq(202)
+    body = open
+    operate("s", subscription)
+    trigger("final")
+    expect(Array.new(5) { body.read })
+      .to eq([next_event("q", { viewer: "alice" }), complete("q"), ":\n\n", updated("s", "final"), complete("s")])
+    expect(topics).to eq(0)
+  end
+
+  it "ends an operation silently when the client stops it" do
+    body = open
+    operate("s", subscription)
+    expect(stop("s")).to eq(200)
+    expect([stop("s"), topics]).to eq([200, 0])
+    expect(operate("s", "{ viewer }").first).to eq(202)
+    expect(Array.new(3) { body.read }).to eq([":\n\n", next_event("s", { viewer: "alice" }), complete("s")])
+  end
+
+  it "drops the result of an operation that is stopped while it runs, without touching a new one with its id" do
+    body = open
+    slow = Async { operate("a", "{ slow(seconds: 0.1) }") }
+    stop("a")
+    operate("a", subscription)
+    expect(slow.wait.first).to eq(202)
+    trigger("x")
+    expect(Array.new(2) { body.read }).to eq([":\n\n", updated("a", "x")])
+  end
+
+  it "releases everything when the stream closes" do
+    body = open
+    %w[a b].each { |id| operate(id, subscription) }
+    expect(GraphQL::Transport.stats).to include(connections: 1, operations: 2)
+    body.close
+    expect(topics).to eq(0)
+    expect(GraphQL::Transport.stats).to include(connections: 0)
+    expect(operate("c", "{ viewer }").first).to eq(404)
+  end
+
+  it "frees the id of an operation that did not run" do
+    status, _, body = operate("a", "{ nope }")
+    expect([status, body.first]).to match([400, /Field 'nope' doesn't exist/])
+    expect(operate("a", "{ viewer }").first).to eq(202)
+  end
+
+  it "drops a stream that was not opened in time" do
+    operate("s", subscription)
+    allow(Process).to receive(:clock_gettime).and_wrap_original do |now, *args|
+      now.call(*args) + 31
+    end
+    expect(request("PUT").first).to eq(201)
+    expect(topics).to eq(0)
+    expect(request("GET", "/graphql?token=#{token}").first).to eq(404)
+  end
+
+  it "limits the operations, and aborts the stream of a slow client" do
+    options.merge!(max_operations_per_connection: 1, max_outbox: 2)
+    body = open
+    operate("a", subscription)
+    expect(operate("b", "{ viewer }").first).to eq(429)
+    2.times { trigger("x") }
+    expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
+    expect(topics).to eq(0)
+  end
+
+  it "refuses another origin, and a token that is not a string" do
+    expect(request("PUT", HTTP_ORIGIN: "https://evil.example").first).to eq(403)
+    expect(request("DELETE", "/graphql?token[]=x").first).to eq(404)
+  end
+end

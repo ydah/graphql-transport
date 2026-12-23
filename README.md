@@ -91,7 +91,9 @@ GRAPHQL_SSE = GraphQL::Transport::SSE::App.new(
 )
 ```
 
-It implements the "distinct connections mode" of the [graphql-sse protocol](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md): each operation is one request, and its response streams `next` events and then `complete`. This is the default mode of the `graphql-sse` client; `singleConnection: true` is not supported. Browsers allow only 6 connections per host over HTTP/1.1, so serve it over HTTP/2.
+It implements the "distinct connections mode" of the [graphql-sse protocol](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md): each operation is one request, and its response streams `next` events and then `complete`. This is the default mode of the `graphql-sse` client. Browsers allow only 6 connections per host over HTTP/1.1, so serve it over HTTP/2.
+
+If you cannot, pass `single_connection: true` to also serve clients created with `singleConnection: true`. All operations of such a client share one stream. The stream lives in one server process, and every request of the client has to reach that process, so run Falcon with `--count 1`, and with several hosts route each client to the same one. `on_connect` runs for the reservation of the stream and for each operation.
 
 Requests are a `POST` with a JSON body, or a `GET` with `query`, `operationName` and `variables` parameters, which cannot run a mutation. Both need `Accept: text/event-stream`. The endpoint checks `Origin` but does not send CORS headers; add them with a middleware such as rack-cors for pages of other origins.
 
@@ -102,6 +104,8 @@ The options `schema:`, `allowed_origins:`, `on_connect:` and `allowed_operations
 | `keepalive:` | `25` | Seconds without an event after which a comment is sent; `0` disables. Over HTTP/1.1 a client that went away is noticed only when something is sent, so its subscription may stay for up to about two of these intervals |
 | `max_message_bytes:` | `65536` | A larger request body gets HTTP 413 |
 | `max_outbox:` | `1000` | Events that may wait for a client that reads slowly; more aborts the response, which `graphql-sse` retries |
+| `single_connection:` | `false` | Whether to serve the "single connection mode" too |
+| `max_operations_per_connection:` | `100` | An operation beyond this on one shared stream gets HTTP 429 |
 
 ### GraphQL over HTTP
 

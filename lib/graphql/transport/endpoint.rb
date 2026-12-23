@@ -7,6 +7,9 @@ module GraphQL
   module Transport
     # What the Rack endpoints share. Expects their Config in @config.
     module Endpoint
+      INVALID_QUERY = [Rack::QueryParser::InvalidParameterError, Rack::QueryParser::ParameterTypeError,
+                       Rack::QueryParser::ParamsTooDeepError].freeze
+
       private
 
       # Middleware such as Rails' may modify the response, so it must not be shared.
@@ -21,11 +24,11 @@ module GraphQL
       # The rest is for the endpoints that take the operation in a request of its own.
 
       # A page of another site cannot send this Content-Type without a CORS request, which carries an Origin.
-      def refuse(request)
+      def refuse(request, methods: %w[GET POST])
         if !origin_allowed?(request.get_header("HTTP_ORIGIN"))
           text_response(403, "Forbidden")
-        elsif !request.get? && !request.post?
-          text_response(405, "Method not allowed", "allow" => "GET, POST")
+        elsif !methods.include?(request.request_method)
+          text_response(405, "Method not allowed", "allow" => methods.join(", "))
         elsif request.post? && request.media_type != "application/json"
           text_response(415, "Content-Type must be application/json")
         end
@@ -55,8 +58,7 @@ module GraphQL
 
         query, operation_name, variables = request.GET.values_at("query", "operationName", "variables")
         { "query" => query, "operationName" => operation_name, "variables" => variables && JSON.parse(variables) }
-      rescue JSON::ParserError, TypeError, Rack::QueryParser::InvalidParameterError,
-             Rack::QueryParser::ParameterTypeError, Rack::QueryParser::ParamsTooDeepError
+      rescue JSON::ParserError, TypeError, *INVALID_QUERY
         nil
       end
     end
