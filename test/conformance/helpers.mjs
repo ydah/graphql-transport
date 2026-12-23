@@ -1,8 +1,9 @@
+import { createClient as createSSEClient } from "graphql-sse";
 import { createClient } from "graphql-ws";
 import WebSocket from "ws";
 
 export const URL = process.env.GRAPHQL_TRANSPORT_URL ?? "ws://127.0.0.1:9292/graphql";
-const HTTP = URL.replace(/^ws/, "http").replace(/\/graphql$/, "");
+export const HTTP = URL.replace(/^ws/, "http").replace(/\/graphql$/, "");
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -51,6 +52,11 @@ export function subscribe(c, payload) {
   const done = new Promise((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
   const dispose = c.subscribe(payload, { next: (v) => received.push(v), error: rejectDone, complete: () => resolveDone() });
   return { next: (ms) => received.next(ms), get pending() { return received.pending; }, done, dispose };
+}
+
+// The official graphql-sse client in its distinct connections mode, the only one the server implements.
+export function sseClient(options = {}) {
+  return createSSEClient({ url: `${HTTP}/graphql/stream`, retryAttempts: 0, ...options });
 }
 
 // Waits until the server has read everything sent before: messages on one connection are handled in order.

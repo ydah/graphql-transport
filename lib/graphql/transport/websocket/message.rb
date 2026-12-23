@@ -14,12 +14,7 @@ module GraphQL
           "connection_init" => ->(message) { payload?(message) },
           "ping" => ->(message) { payload?(message) },
           "pong" => ->(message) { payload?(message) },
-          "subscribe" => lambda do |message|
-            payload = message["payload"]
-            id?(message) && payload.is_a?(Hash) && payload["query"].is_a?(String) &&
-              (payload["variables"].nil? || payload["variables"].is_a?(Hash)) &&
-              (payload["operationName"].nil? || payload["operationName"].is_a?(String))
-          end,
+          "subscribe" => ->(message) { id?(message) && Execution.request?(message["payload"]) },
           "complete" => ->(message) { id?(message) }
         }.freeze
 

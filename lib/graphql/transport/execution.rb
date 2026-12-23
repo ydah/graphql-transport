@@ -6,6 +6,13 @@ module GraphQL
     module Execution
       OPERATION_TYPES = %i[query mutation subscription].freeze
 
+      # Whether a client's parsed JSON has the shape of a GraphQL request.
+      def self.request?(payload)
+        payload.is_a?(Hash) && payload["query"].is_a?(String) &&
+          (payload["variables"].nil? || payload["variables"].is_a?(Hash)) &&
+          (payload["operationName"].nil? || payload["operationName"].is_a?(String))
+      end
+
       # Returns the response Hash. Without "data" the operation did not run.
       def self.run(schema, payload, context:, allowed: OPERATION_TYPES)
         if (type = disallowed_type(schema, payload, allowed))

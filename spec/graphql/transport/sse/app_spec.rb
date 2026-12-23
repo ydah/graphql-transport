@@ -1,0 +1,130 @@
+# frozen_string_literal: true
+
+RSpec.describe GraphQL::Transport::SSE::App, :async do
+  let(:handlers) { broker.handlers }
+  let(:broker) do
+    Class.new(GraphQL::Transport::Broker::Memory) { attr_reader :handlers }.new
+  end
+  let(:schema) do
+    broker = self.broker
+    Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      mutation TestApp::MutationType
+      subscription TestApp::SubscriptionType
+      use GraphQL::Transport::Subscriptions, broker: broker
+    end
+  end
+  let(:subscription) { 'subscription { postUpdated(id: "1") { post { title viewer } } }' }
+
+  def app(**options)
+    described_class.new(schema: schema, allowed_origins: ["https://app.example"],
+                        on_connect: ->(_payload, _request) { { user: "alice" } }, **options)
+  end
+
+  def post(payload, headers = {}, **)
+    input = payload.is_a?(String) ? payload : JSON.generate(payload)
+    env = { method: "POST", input: input, "CONTENT_TYPE" => "application/json", "HTTP_ACCEPT" => "text/event-stream" }
+    app(**).call(Rack::MockRequest.env_for("/graphql", env.merge(headers)))
+  end
+
+  def get(params, **)
+    url = "/graphql?#{Rack::Utils.build_query(params)}"
+    app(**).call(Rack::MockRequest.env_for(url, "HTTP_ACCEPT" => "text/event-stream"))
+  end
+
+  def trigger(title) = schema.subscriptions.trigger(:post_updated, { id: "1" }, { "id" => "1", "title" => title })
+  def next_event(data) = "event: next\ndata: #{JSON.generate(data)}\n\n"
+  def updated(title) = next_event({ data: { postUpdated: { post: { title: title, viewer: "alice" } } } })
+
+  complete = "event: complete\ndata: \n\n"
+
+  describe "a query" do
+    it "streams the result and then complete" do
+      status, headers, body = post({ query: "query Q($s: Float!) { viewer slow(seconds: $s) }", variables: { s: 0 } })
+      expect([status, headers["content-type"]]).to eq([200, "text/event-stream; charset=utf-8"])
+      expect(body.each.to_a).to eq([next_event({ data: { viewer: "alice", slow: "slept" } }), complete])
+    end
+
+    it "reports validation errors in a next event" do
+      events = post({ query: "{ nope }" }).last.each.to_a
+      expect(events.first).to start_with("event: next\ndata: {\"errors\":[{\"message\":\"Field 'nope' doesn't exist")
+      expect(events.last).to eq(complete)
+    end
+
+    it "runs from the parameters of a GET, which cannot run a mutation" do
+      query = get({ query: "query A { ping } query B($s: Float!) { slow(seconds: $s) }", operationName: "B",
+                    variables: '{"s":0}' })
+      expect(query.last.each.first).to eq(next_event({ data: { slow: "slept" } }))
+      mutation = get({ query: 'mutation { echo(text: "hi") }' })
+      expect(mutation.last.each.first)
+        .to eq(next_event({ errors: [{ message: "mutation operations are not allowed" }] }))
+    end
+  end
+
+  describe "a subscription" do
+    it "streams updates until unsubscribe ends it" do
+      body = post({ query: subscription }).last
+      %w[first final late].each { |title| trigger(title) }
+      expect(body.each.to_a).to eq([updated("first"), updated("final"), complete])
+      expect(handlers).to be_empty
+    end
+
+    it "is released when the server closes the body because the client has gone" do
+      body = post({ query: subscription }).last
+      expect(handlers.size).to eq(1)
+      body.close(Errno::EPIPE.new)
+      expect(handlers).to be_empty
+      expect(body.read).to be_nil
+    end
+
+    it "is released when the request is cancelled before the response exists" do
+      allow(broker).to receive(:subscribe).and_wrap_original do |original, *args, &handler|
+        original.call(*args, &handler)
+        sleep 5
+      end
+      request = Async { post({ query: subscription }) }
+      expect(handlers.size).to eq(1)
+      request.stop
+      expect(handlers).to be_empty
+    end
+
+    it "sends a comment whenever nothing happened for keepalive seconds" do
+      body = post({ query: subscription }, keepalive: 0.05).last
+      expect([body.read, body.read]).to eq([":\n\n"] * 2)
+    end
+
+    it "is released and its response aborted once max_outbox events wait for a slow client" do
+      body = post({ query: subscription }, max_outbox: 2).last
+      3.times { trigger("x") }
+      expect(handlers).to be_empty
+      expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Overflow)
+    end
+  end
+
+  describe "refusals" do
+    it "answers 403 to an Origin outside allowed_origins and when on_connect returns false" do
+      expect(post({ query: "{ ping }" }, { "HTTP_ORIGIN" => "https://evil.example" }).first).to eq(403)
+      expect(post({ query: "{ ping }" }, { "HTTP_ORIGIN" => "https://app.example" }).first).to eq(200)
+      expect(post({ query: "{ ping }" }, on_connect: ->(_payload, _request) { false }).first).to eq(403)
+    end
+
+    it "answers 405, 406 and 415 to requests that are not a GraphQL over SSE request" do
+      statuses = [{ method: "PUT" }, { "HTTP_ACCEPT" => "*/*" }, { "CONTENT_TYPE" => "text/plain" }].map do |headers|
+        post({ query: "{ ping }" }, headers).first
+      end
+      expect(statuses).to eq([405, 406, 415])
+    end
+
+    it "answers 400 to an invalid request" do
+      bodies = ["", "{", "[]", "{}", '{"query":1}', '{"query":"{ ping }","variables":[]}', "{\"query\":\"\xFF\"}"]
+      expect(bodies.map { |body| post(body).first }).to eq([400] * bodies.size)
+      expect([get({}), get({ query: "{ ping }", variables: "{" })].map(&:first)).to eq([400, 400])
+    end
+
+    it "answers 413 to a body over max_message_bytes" do
+      body = JSON.generate({ query: "{ ping }" })
+      expect(post(body, max_message_bytes: body.bytesize).first).to eq(200)
+      expect(post(body, max_message_bytes: body.bytesize - 1).first).to eq(413)
+    end
+  end
+end

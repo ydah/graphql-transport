@@ -42,7 +42,7 @@ def wait_for_port(port, timeout: 30)
   end
 end
 
-desc "Run the graphql-ws conformance tests against Falcon (needs Node, Redis and PostgreSQL)"
+desc "Run the graphql-ws and graphql-sse conformance tests against Falcon (needs Node, Redis and PostgreSQL)"
 task :conformance do
   redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379")
   postgres_url = ENV.fetch("POSTGRES_URL", "postgresql:///graphql_transport_test")

@@ -13,6 +13,16 @@ app = GraphQL::Transport::WebSocket::App.new(
   }
 )
 
+sse = GraphQL::Transport::SSE::App.new(
+  schema: TestApp::Schema,
+  allowed_origins: [ALLOWED_ORIGIN],
+  keepalive: 1,
+  on_connect: lambda { |_payload, request|
+    user = request.get_header("HTTP_X_USER") || "anonymous"
+    user == "reject" ? false : { user: user }
+  }
+)
+
 trigger = lambda do |env|
   params = Rack::Utils.parse_query(env["QUERY_STRING"])
   title = params["title"] + ("x" * Integer(params.fetch("padding", "0")))
@@ -23,5 +33,14 @@ trigger = lambda do |env|
   [200, { "content-type" => "text/plain" }, ["ok"]]
 end
 
+# How many subscriptions of this process listen to a post.
+subscribers = lambda do |env|
+  topic = ":postUpdated:id:#{Rack::Utils.parse_query(env["QUERY_STRING"])["id"]}"
+  events = TestApp::Schema.subscriptions.instance_variable_get(:@events)
+  [200, { "content-type" => "text/plain" }, [events.fetch(topic, {}).values.sum(&:size).to_s]]
+end
+
 map("/graphql") { run app }
+map("/graphql/stream") { run sse }
+map("/subscribers") { run subscribers }
 map("/trigger") { run trigger }

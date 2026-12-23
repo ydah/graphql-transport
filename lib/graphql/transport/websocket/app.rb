@@ -26,6 +26,8 @@ module GraphQL
 
       # Rack endpoint: checks the Origin, upgrades to graphql-transport-ws and runs a Session.
       class App
+        include Endpoint
+
         def initialize(**)
           @config = Config.new(**)
         end
@@ -60,15 +62,6 @@ module GraphQL
           return socket.close(4406, "Subprotocol not acceptable") unless socket.protocol
 
           Session.new(socket, Rack::Request.new(env), @config).run
-        end
-
-        # Middleware such as Rails' may modify the response, so it must not be shared.
-        def text_response(status, body) = [status, { "content-type" => "text/plain" }, [body]]
-
-        # Browsers always send Origin with a WebSocket upgrade; clients without it are not browsers,
-        # so cross-site WebSocket hijacking does not apply to them.
-        def origin_allowed?(origin)
-          origin.nil? || @config.allowed_origins == :any || @config.allowed_origins.include?(origin)
         end
       end
     end
