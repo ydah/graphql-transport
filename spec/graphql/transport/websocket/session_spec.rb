@@ -322,7 +322,8 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     config = GraphQL::Transport::WebSocket::Config.new(schema: TestApp::Schema, allowed_origins: :any)
     socket = FakeSocket.new
     fiber = nil
-    before = GraphQL::Transport.stats
+    counts = -> { [GraphQL::Transport.stats[:connections], TestApp::Schema.subscriptions.topic_count] }
+    before = counts.call
     task = Async do
       fiber = Fiber.current
       GraphQL::Transport::WebSocket::Session.new(socket, nil, config).run
@@ -339,7 +340,7 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     Fiber.scheduler.raise(fiber, IOError.new("stream closed in another thread"))
     expect { task.wait }.to raise_error(IOError)
     sleep 0.2
-    expect(GraphQL::Transport.stats).to eq(before)
+    expect(counts.call).to eq(before)
   end
 
   describe "§8.5 keepalive" do
