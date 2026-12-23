@@ -1,11 +1,9 @@
 # frozen_string_literal: true
 
-require "json"
-
 module GraphQL
   module Transport
     module WebSocket
-      # The only writer of a socket. Messages from any fiber go through the queue,
+      # The only writer of a socket. Messages (JSON strings) from any fiber go through the queue,
       # so frames written by concurrent operations never interleave.
       class Outbox
         DISCONNECTED = [::Protocol::WebSocket::ProtocolError, EOFError, IOError, Errno::ECONNRESET, Errno::EPIPE].freeze
@@ -51,7 +49,7 @@ module GraphQL
         private
 
         def write(message)
-          @socket.write(JSON.generate(message))
+          @socket.write(message)
           @socket.flush
           @socket.drain
         end

@@ -15,7 +15,7 @@ module GraphQL
         def initialize(
           schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} }, connection_init_timeout: 3,
           keepalive: 25, pong_timeout: 10, max_operations_per_connection: 100, max_message_bytes: 64 * 1024,
-          max_outbox: 1000, allowed_operations: %i[query mutation subscription]
+          max_outbox: 1000, allowed_operations: Execution::OPERATION_TYPES
         )
           super
         end

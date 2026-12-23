@@ -3,6 +3,7 @@
 require "graphql"
 require_relative "transport/version"
 require_relative "transport/instrumentation"
+require_relative "transport/execution"
 require_relative "transport/broker/base"
 require_relative "transport/broker/memory"
 require_relative "transport/subscriptions"

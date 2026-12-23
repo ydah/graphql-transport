@@ -10,7 +10,6 @@ module GraphQL
       # One graphql-transport-ws connection: protocol state, the operation table and the outbox.
       class Session
         Operation = Struct.new(:task, :subscription_id)
-        ALL_OPERATION_TYPES = %i[query mutation subscription].freeze
         CLOSE_TIMEOUT = 3 # seconds to wait for the client's close frame
 
         def initialize(socket, request, config)
@@ -40,11 +39,9 @@ module GraphQL
           Instrumentation.instrument("disconnect", { code: code, duration: now - started_at })
         end
 
-        def push(message)
-          return if @state == :closed
-          return close(1013, "Try again later") if @outbox.full?
-
-          @outbox.push(message)
+        # payload is JSON text, which subscribers of a broadcast share.
+        def deliver(operation_id, payload)
+          write(%({"id":#{JSON.generate(operation_id)},"type":"next","payload":#{payload}}))
         end
 
         def bind_subscription(operation_id, subscription_id)
@@ -62,6 +59,15 @@ module GraphQL
         end
 
         private
+
+        def push(message) = write(JSON.generate(message))
+
+        def write(text)
+          return if @state == :closed
+          return close(1013, "Try again later") if @outbox.full?
+
+          @outbox.push(text)
+        end
 
         # Keeps reading after the server closed, until the client answers with its close frame.
         def read_loop
@@ -133,29 +139,12 @@ module GraphQL
         end
 
         def execute(id, operation, payload)
-          if (type = disallowed_operation_type(payload))
-            @operations.delete(id)
-            return push(id: id, type: "error", payload: [{ message: "#{type} operations are not allowed" }])
-          end
-
-          result = run_query(id, payload)
-          return unless @operations[id].equal?(operation)
-
-          respond(id, operation, result.to_h)
+          context = @context.merge(transport: { session: self, operation_id: id })
+          response = Execution.run(@config.schema, payload, context: context, allowed: @config.allowed_operations)
+          respond(id, operation, response) if @operations[id].equal?(operation)
         rescue StandardError => e
           Console.error(self, e)
           close(4500, "Internal server error")
-        end
-
-        def run_query(id, payload)
-          Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
-            @config.schema.execute(
-              payload["query"],
-              variables: payload["variables"],
-              operation_name: payload["operationName"],
-              context: @context.merge(transport: { session: self, operation_id: id })
-            ).tap { |result| event[:operation_type] = result.query.selected_operation&.operation_type }
-          end
         end
 
         def respond(id, operation, response)
@@ -163,21 +152,12 @@ module GraphQL
             @operations.delete(id)
             push(id: id, type: "error", payload: response["errors"])
           elsif operation.subscription_id
-            push(id: id, type: "next", payload: response) unless response == { "data" => {} }
+            deliver(id, JSON.generate(response)) unless response == { "data" => {} }
           else
             @operations.delete(id)
-            push(id: id, type: "next", payload: response)
+            deliver(id, JSON.generate(response))
             push(id: id, type: "complete")
           end
-        end
-
-        def disallowed_operation_type(payload)
-          allowed = @config.allowed_operations
-          return if (ALL_OPERATION_TYPES - allowed).empty?
-
-          query = GraphQL::Query.new(@config.schema, payload["query"], operation_name: payload["operationName"])
-          type = query.selected_operation&.operation_type
-          type if type && !allowed.include?(type.to_sym)
         end
 
         # A client that takes nothing for this long could not have answered a ping in time either.

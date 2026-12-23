@@ -108,7 +108,7 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
       use GraphQL::Transport::Subscriptions, broker: broker
     end
     session = Class.new do
-      def push(_message) = nil
+      def deliver(_operation_id, _payload) = nil
       def bind_subscription(_operation_id, _subscription_id) = nil
       def unbind_subscription(_operation_id, _subscription_id) = nil
     end.new

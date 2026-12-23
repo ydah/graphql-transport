@@ -1,11 +1,14 @@
 # frozen_string_literal: true
 
 require "console"
+require "json"
 
 module GraphQL
   module Transport
     # Keeps subscriptions in process memory, like GraphQL::Subscriptions::ActionCableSubscriptions,
     # and relays triggers through a broker so every process re-runs the queries of its own sessions.
+    # A transport puts transport: { session:, operation_id: } in the operation's context; its session answers
+    # bind_subscription, unbind_subscription and deliver.
     # The tables are touched only from fibers of one thread, so they need no lock.
     class Subscriptions < GraphQL::Subscriptions
       CHANNEL_PREFIX = "graphql-transport:event:"
@@ -14,7 +17,7 @@ module GraphQL
         super(**rest)
         @broker = broker
         @queries = {} # subscription id => GraphQL::Query
-        @events = {} # topic => { fingerprint => [GraphQL::Subscriptions::Event] }
+        @events = {} # topic => { fingerprint => { event => true } }, so that removing one takes constant time
       end
 
       def write_subscription(query, events)
@@ -30,11 +33,7 @@ module GraphQL
         @broker.publish(CHANNEL_PREFIX + event.topic, GraphQL::Subscriptions::Serialize.dump(object))
       end
 
-      def deliver(subscription_id, result)
-        query = @queries[subscription_id] or return
-        transport = query.context[:transport]
-        transport[:session].push(id: transport[:operation_id], type: "next", payload: result.to_h)
-      end
+      def deliver(subscription_id, result) = deliver_json(subscription_id, JSON.generate(result.to_h))
 
       def read_subscription(subscription_id)
         query = @queries[subscription_id] or return
@@ -55,12 +54,18 @@ module GraphQL
 
       private
 
+      def deliver_json(subscription_id, payload)
+        query = @queries[subscription_id] or return
+        transport = query.context[:transport]
+        transport[:session].deliver(transport[:operation_id], payload)
+      end
+
       # The event is in the table before the broker subscribes: a broker may switch fibers there, and the
       # subscription may be deleted meanwhile.
       def add_event(event)
         topic = event.topic
         new_topic = !@events.key?(topic)
-        ((@events[topic] ||= {})[event.fingerprint] ||= []) << event
+        ((@events[topic] ||= {})[event.fingerprint] ||= {}.compare_by_identity)[event] = true
         @broker.subscribe(CHANNEL_PREFIX + topic) { |payload| handle_event(topic, payload) } if new_topic
       end
 
@@ -79,15 +84,16 @@ module GraphQL
         by_fingerprint = @events[topic] or return
         object = GraphQL::Subscriptions::Serialize.load(payload)
         Instrumentation.instrument("deliver", { topic: topic }) do |event|
-          event[:count] = by_fingerprint.values.sum { |events| deliver_once(events.dup, object) }
+          event[:count] = by_fingerprint.values.sum { |events| deliver_once(events.keys, object) }
         end
       end
 
-      # Subscribers that share a fingerprint (broadcast: true) share one execution.
+      # Subscribers that share a fingerprint (broadcast: true) share one execution and its JSON.
       def deliver_once(events, object)
         first = events.first
         result = execute_update(first.context[:subscription_id], first, object) or return 0
-        events.each { |event| deliver(event.context[:subscription_id], result) }
+        payload = JSON.generate(result.to_h)
+        events.each { |event| deliver_json(event.context[:subscription_id], payload) }
         if result.context.namespace(:subscriptions)[:final_update]
           events.each { |event| delete_subscription(event.context[:subscription_id]) }
         end
