@@ -96,6 +96,13 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
       body.close
     end
 
+    it "does not send what waits on a completed response after access was revoked" do
+      body = post({ query: subscription }, revalidate_every: 0.01, on_revalidate: ->(_context) { false }).last
+      trigger("final")
+      sleep 0.02
+      expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
+    end
+
     it "is released once on_revalidate returns false, whether or not events arrive" do
       seen = []
       options = { revalidate_every: 0.05, on_revalidate: ->(context) { (seen << context).size < 3 }, keepalive: 0.04 }
@@ -145,6 +152,7 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
       expect(bodies.map { |body| post(body).first }).to eq([400] * bodies.size)
       expect([get({}), get({ query: "{ ping }", variables: "{" })].map(&:first)).to eq([400, 400])
       expect(get({ "a#{"[b]" * 200}" => "1" }).first).to eq(400)
+      expect(get({ query: "{ ping }", operationName: "\xFF" }).first).to eq(400)
     end
 
     it "answers 413 to a body over max_message_bytes" do

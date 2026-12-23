@@ -30,7 +30,7 @@ module GraphQL
           raise Invalid, "Invalid message"
         end
 
-        def self.id?(message) = message["id"].is_a?(String) && !message["id"].empty?
+        def self.id?(message) = Execution.text?(message["id"]) && !message["id"].empty?
         def self.payload?(message) = message["payload"].nil? || message["payload"].is_a?(Hash)
       end
     end

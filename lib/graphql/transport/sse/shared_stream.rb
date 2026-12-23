@@ -9,6 +9,7 @@ module GraphQL
         # One operation, and the session Subscriptions delivers its events to.
         class Operation
           attr_reader :id, :subscription_id
+          attr_accessor :context # what on_connect returned for its request
 
           def initialize(stream, id)
             @stream = stream
@@ -43,11 +44,14 @@ module GraphQL
           super
         end
 
-        # Streams the results. Returns the response instead when the operation did not run.
-        def run(id, payload, context:, allowed:)
+        # Streams the results. Yields for the context, with the operation in the table already, so that the client can
+        # stop it meanwhile. Returns false without a context, and the response when the operation did not run.
+        def run(id, payload, allowed:)
           operation = @operations[id] = Operation.new(self, id)
-          context = context.merge(transport: { session: operation, operation_id: id })
-          response = Execution.run(@config.schema, payload, context: context, allowed: allowed)
+          operation.context = yield or return false
+          return unless running?(operation)
+
+          response = execute(operation, payload, allowed)
           return response unless response.key?("data")
 
           respond(operation, response) if running?(operation)
@@ -79,6 +83,14 @@ module GraphQL
         end
 
         private
+
+        # Each operation came in a request of its own, which may have authenticated somebody else.
+        def contexts = [@context, *@operations.values.filter_map(&:context)].uniq
+
+        def execute(operation, payload, allowed)
+          context = operation.context.merge(transport: { session: operation, operation_id: operation.id })
+          Execution.run(@config.schema, payload, context: context, allowed: allowed)
+        end
 
         def respond(operation, response)
           unless operation.subscription_id && response == { "data" => {} }

@@ -9,15 +9,18 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     end
   end
   let(:options) { {} }
+  let(:on_connect) { ->(_payload, _request) { { user: "alice" } } }
   let(:app) do
     GraphQL::Transport::SSE::App.new(schema: schema, allowed_origins: ["https://app.example"], single_connection: true,
-                                     on_connect: ->(_payload, _request) { { user: "alice" } }, **options)
+                                     on_connect: on_connect, **options)
   end
   let(:token) { request("PUT").last.first }
   let(:subscription) { 'subscription { postUpdated(id: "1") { post { title } } }' }
 
   def request(method, path = "/graphql", **headers)
-    app.call(Rack::MockRequest.env_for(path, { method: method }.merge(headers.transform_keys(&:to_s))))
+    app.call(Rack::MockRequest.env_for(path,
+                                       { method: method,
+                                         input: headers.delete(:input) }.compact.merge(headers.transform_keys(&:to_s))))
   end
 
   def operate(id, query, token: self.token)
@@ -99,6 +102,78 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     2.times { trigger("x") }
     expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
     expect(topics).to eq(0)
+  end
+
+  describe "while on_connect of an operation takes long" do
+    let(:on_connect) do
+      lambda do |_payload, request|
+        sleep 0.05 if request.post?
+        { user: "alice" }
+      end
+    end
+
+    it "starts nothing once the stream has closed" do
+      body = open
+      operation = Async { operate("s", subscription) }
+      body.close
+      operation.wait
+      expect(topics).to eq(0)
+    end
+
+    it "lets the client stop the operation" do
+      open
+      operation = Async { operate("s", subscription) }
+      expect(stop("s")).to eq(200)
+      operation.wait
+      expect(topics).to eq(0)
+    end
+  end
+
+  it "answers 404 when the stream closed while the body was read" do
+    body = open
+    input = StringIO.new(JSON.generate({ query: subscription, extensions: { operationId: "s" } }))
+    allow(input).to receive(:read).and_wrap_original do |read, *args|
+      body.close
+      read.call(*args)
+    end
+    expect(request("POST", "/graphql?token=#{token}", input: input, CONTENT_TYPE: "application/json").first).to eq(404)
+    expect(topics).to eq(0)
+  end
+
+  it "answers 403 and frees the id when on_connect refuses an operation" do
+    open
+    allow(on_connect).to receive(:call).and_return(false, { user: "alice" })
+    expect(Array.new(2) { operate("a", "{ viewer }").first }).to eq([403, 202])
+  end
+
+  it "answers 400 to an operation id that JSON cannot carry" do
+    allow(JSON).to receive(:parse).and_wrap_original do |parse, *args|
+      parse.call(*args).tap { |payload| payload["extensions"]["operationId"] = "\xED\xB0\x80" }
+    end
+    expect(operate("a", subscription).first).to eq(400)
+  end
+
+  describe "revalidation" do
+    let(:revoked) { [] }
+    let(:options) { { revalidate_every: 0.05, on_revalidate: ->(context) { !revoked.include?(context[:user]) } } }
+
+    it "aborts the stream when the user of one of its operations is revoked" do
+      body = open
+      allow(on_connect).to receive(:call).and_return({ user: "bob" })
+      operate("s", subscription)
+      revoked << "bob"
+      sleep 0.06
+      trigger("secret")
+      expect { 2.times { body.read } }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
+      expect(topics).to eq(0)
+    end
+
+    it "counts from the reservation" do
+      operate("s", subscription)
+      revoked << "alice"
+      sleep 0.06
+      expect { open.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
+    end
   end
 
   it "refuses another origin, and a token that is not a string" do

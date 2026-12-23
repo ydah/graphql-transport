@@ -8,10 +8,13 @@ module GraphQL
 
       # Whether a client's parsed JSON has the shape of a GraphQL request.
       def self.request?(payload)
-        payload.is_a?(Hash) && payload["query"].is_a?(String) &&
+        payload.is_a?(Hash) && text?(payload["query"]) &&
           %w[variables extensions].all? { |key| payload[key].nil? || payload[key].is_a?(Hash) } &&
-          (payload["operationName"].nil? || payload["operationName"].is_a?(String))
+          (payload["operationName"].nil? || text?(payload["operationName"]))
       end
+
+      # Some json versions parse "\udc00" into a string that is not valid UTF-8, which nothing can generate JSON from.
+      def self.text?(value) = value.is_a?(String) && value.valid_encoding?
 
       # Returns the response Hash. Without "data" the operation did not run.
       def self.run(schema, payload, context:, allowed: OPERATION_TYPES)

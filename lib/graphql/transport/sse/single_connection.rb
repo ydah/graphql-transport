@@ -78,22 +78,26 @@ module GraphQL
             next failure(400, "Invalid GraphQL request") unless payload
 
             id = payload.dig("extensions", "operationId")
-            next failure(400, "Operation ID is missing") unless id.is_a?(String) && !id.empty?
+            next failure(400, "Operation ID is missing") unless Execution.text?(id) && !id.empty?
 
-            context = @config.on_connect.call(nil, request) or next text_response(403, "Forbidden")
-            # Only now, because on_connect may switch to another request's fiber.
-            refuse_operation(stream, id) || execute(stream, id, payload, context)
+            refuse_operation(stream, id) || execute(stream, id, payload, request)
           end
         end
 
+        # The stream may have closed while the body was read.
         def refuse_operation(stream, id)
+          return failure(404, "Stream not found") if stream.closed?
           return failure(409, "Operation with ID already exists") if stream.operation?(id)
 
           failure(429, "Too many operations") if stream.operation_count >= @config.max_operations_per_connection
         end
 
-        def execute(stream, id, payload, context)
-          response = stream.run(id, payload, context: context, allowed: @config.allowed_operations)
+        def execute(stream, id, payload, request)
+          response = stream.run(id, payload, allowed: @config.allowed_operations) do
+            @config.on_connect.call(nil, request)
+          end
+          return text_response(403, "Forbidden") if response == false
+
           response ? json_response(400, response) : text_response(202, "")
         end
 

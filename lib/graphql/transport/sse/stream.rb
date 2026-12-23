@@ -23,17 +23,18 @@ module GraphQL
           @context = context
           @events = Thread::Queue.new
           @subscription_id = nil
-          @aborted = @revalidate_at = nil
+          @aborted = nil
+          @revalidate_at = now + config.revalidate_every if config.revalidate_every
         end
 
         def open
-          @revalidate_at = now + @config.revalidate_every if @config.revalidate_every
           Stats.add(self)
           self
         end
 
         def operation_count = 1
         def outbox_size = @events.size
+        def closed? = @events.closed?
 
         def run(payload, allowed:)
           context = @context.merge(transport: { session: self, operation_id: nil })
@@ -79,6 +80,8 @@ module GraphQL
 
         def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
+        def contexts = [@context]
+
         def due?(time) = time && time <= now
 
         def pop_until(time)
@@ -90,10 +93,12 @@ module GraphQL
 
         # A client that connects again is up to on_connect.
         def revalidate
-          return @revalidate_at = nil if @events.closed?
+          return @revalidate_at = nil if @events.closed? && @events.empty?
 
           @revalidate_at = now + @config.revalidate_every
-          abort_with("the client's access was revoked") unless @config.on_revalidate.call(@context)
+          abort_with("the client's access was revoked") unless contexts.all? do |context|
+            @config.on_revalidate.call(context)
+          end
         rescue StandardError
           close
           raise

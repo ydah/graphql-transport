@@ -412,7 +412,7 @@ graphql-sse のプロトコル[4]のうち、distinct connections mode を実装
 
 クライアントの切断は、HTTP/2 ではすぐに分かる（ストリームの取り消しから 13 ms で購読を解放した）。HTTP/1.1 では、何かを送るまで分からない。`keepalive` の間イベントがなければコメントを送り、その書き込みの失敗で気づく。`keepalive: 1` では、切断から約 2.1 秒で購読を解放した。
 
-`revalidate_every` は、サーバーが次のイベントを読みに来たときに調べる。`on_revalidate` が false か nil を返せば、終端を送らずに切る。クライアントが再接続すると `on_connect` が 403 を返せる。`on_revalidate` が遅いと、そのストリームの配信だけが待たされる。例外が出たときも応答を中断する。接続と切断の計測イベントは、SSE にはまだない。
+`revalidate_every` は、サーバーが次のイベントを読みに来たときに調べる。single connection mode では、予約と各操作のリクエストで `on_connect` が返したコンテキストをすべて調べ、1 つでも取り消されていればストリームごと切る。`on_revalidate` が false か nil を返せば、終端を送らずに切る。クライアントが再接続すると `on_connect` が 403 を返せる。`on_revalidate` が遅いと、そのストリームの配信だけが待たされる。例外が出たときも応答を中断する。接続と切断の計測イベントは、SSE にはまだない。
 
 ### 14.1 single connection mode
 
