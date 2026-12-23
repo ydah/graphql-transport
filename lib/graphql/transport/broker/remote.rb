@@ -17,6 +17,7 @@ module GraphQL
           super
           @handlers = {}
           @listener = nil
+          @publish_lock = Thread::Mutex.new
         end
 
         def subscribe(channel, &handler)
@@ -35,6 +36,21 @@ module GraphQL
         end
 
         private
+
+        # Runs publish while no other fiber does. GraphQL::Dataloader resolves fields in blocking fibers, which cannot
+        # wait for another fiber of their thread; there the block has to do without the shared connection.
+        def exclusively(publish)
+          begin
+            @publish_lock.lock
+          rescue ThreadError
+            return yield
+          end
+          begin
+            publish.call
+          ensure
+            @publish_lock.unlock
+          end
+        end
 
         # Not a child of the current request's task: the listener serves every session in the process.
         def start_listener
@@ -57,12 +73,6 @@ module GraphQL
             sleep delay
             delay = [delay * 2, MAX_RECONNECT_DELAY].min
           end
-        end
-
-        def dispatch(channel = nil, payload = nil)
-          @handlers[channel]&.call(payload)
-        rescue StandardError => e
-          Console.error(self, "Handler for #{channel} failed", e)
         end
       end
     end

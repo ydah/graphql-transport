@@ -97,7 +97,7 @@ module GraphQL
 
           @revalidate_at = now + @config.revalidate_every
           abort_with("the client's access was revoked") unless contexts.all? do |context|
-            @config.on_revalidate.call(context)
+            Executor.wrap { @config.on_revalidate.call(context) }
           end
         rescue StandardError
           close

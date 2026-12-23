@@ -12,14 +12,18 @@ module GraphQL
           super()
           @config = RedisClient.config(url: url, **)
           @publisher = @config.new_client
-          @publish_lock = Thread::Mutex.new
           @send_lock = Thread::Mutex.new
           @pubsub = nil
         end
 
         # redis-client connections must not be shared by concurrent fibers.
         def publish(channel, payload)
-          @publish_lock.synchronize { @publisher.call("PUBLISH", channel, payload) }
+          exclusively(-> { @publisher.call("PUBLISH", channel, payload) }) do
+            client = @config.new_client
+            client.call("PUBLISH", channel, payload)
+          ensure
+            client&.close
+          end
         end
 
         def subscribe(channel, &)

@@ -11,13 +11,13 @@ module GraphQL
       class Session
         Operation = Struct.new(:task, :subscription_id)
         CLOSE_TIMEOUT = 3 # seconds to wait for the client's close frame
+        MAX_REASON_BYTES = 123 # what a close frame can hold
 
         def initialize(socket, request, config)
           @socket = socket
           @request = request
           @config = config
           @outbox = Outbox.new(socket, max: config.max_outbox)
-          @barrier = Async::Barrier.new
           @state = :awaiting_init # -> :connecting (on_connect runs) -> :acknowledged -> :closed
           @operations = {} # operation id => Operation
           @context = nil
@@ -27,18 +27,15 @@ module GraphQL
         end
 
         def run
-          started_at = now
+          @started_at = now
+          # Not the caller's task, which may be another session's, or none in a fiber of GraphQL::Dataloader.
+          @barrier = Async::Barrier.new(parent: Async::Task.current)
           Stats.add(self)
           @writer = @barrier.async { write_outbox }
           read_loop
         ensure
-          code = @close_code
-          release_operations
-          close(1000, "Normal Closure")
-          wait_for_writer
-          @barrier.stop
-          Stats.delete(self)
-          Instrumentation.instrument("disconnect", { code: code, duration: now - started_at })
+          # In a task of its own: the server may stop this one, and closing its socket raises in here a second time.
+          Async::Task.run(Fiber.scheduler) { clean_up }.wait
         end
 
         def shut_down = close(1001, "Going away")
@@ -66,6 +63,17 @@ module GraphQL
 
         private
 
+        def clean_up
+          code = @close_code
+          release_operations
+          close(1000, "Normal Closure")
+          wait_for_writer
+        ensure
+          @barrier.stop
+          Stats.delete(self)
+          Instrumentation.instrument("disconnect", { code: code, duration: now - @started_at })
+        end
+
         def push(message) = write(JSON.generate(message))
 
         def write(text)
@@ -81,7 +89,7 @@ module GraphQL
           return if @revalidation&.running?
 
           @revalidation = @barrier.async do
-            close(4403, "Forbidden") unless @config.on_revalidate.call(@context)
+            close(4403, "Forbidden") unless Executor.wrap { @config.on_revalidate.call(@context) }
           rescue StandardError => e
             fail_with(e)
           end
@@ -125,7 +133,7 @@ module GraphQL
 
           @state = :connecting
           context = Instrumentation.instrument("connect") do |event|
-            @config.on_connect.call(message["payload"], @request).tap do |result|
+            Executor.wrap { @config.on_connect.call(message["payload"], @request) }.tap do |result|
               event[:accepted] = result ? true : false
             end
           end
@@ -211,13 +219,14 @@ module GraphQL
           close(4408, "Connection initialisation timeout") if @state == :awaiting_init
         end
 
+        # Ahead of the queue, so that a client that takes long to read it is not taken for a dead one.
         def send_ping
-          push(type: "ping")
-          @pinged_at = now
+          @pinged_at = now # before the write, as the pong may arrive before that returns
+          @outbox.write(JSON.generate(type: "ping"))
           if @config.pong_timeout.positive?
-            @timers[:check_pong] = @pinged_at + @config.pong_timeout
+            @timers[:check_pong] = now + @config.pong_timeout
           else
-            @timers[:send_ping] = @pinged_at + @config.keepalive
+            @timers[:send_ping] = now + @config.keepalive
           end
         end
 
@@ -239,6 +248,7 @@ module GraphQL
         def close(code, reason)
           return if @state == :closed
 
+          reason = reason.byteslice(0, MAX_REASON_BYTES).scrub("")
           @state = :closed
           @close_code = code
           @outbox.close(code, reason)

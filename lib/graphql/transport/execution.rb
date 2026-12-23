@@ -22,8 +22,10 @@ module GraphQL
         return not_allowed(type) if type
 
         Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
-          result = schema.execute(payload["query"], variables: payload["variables"],
-                                                    operation_name: payload["operationName"], context: context)
+          result = Executor.wrap do
+            schema.execute(payload["query"], variables: payload["variables"],
+                                             operation_name: payload["operationName"], context: context)
+          end
           event[:operation_type] = result.query.selected_operation&.operation_type
           result.to_h
         end

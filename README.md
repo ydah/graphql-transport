@@ -64,6 +64,12 @@ Operation context gets `transport: { session:, operation_id: }` merged into the 
 
 A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408. When the server stops, connections close with 1001 and `graphql-ws` reconnects. Falcon kills its workers 1 second after asking them to stop; raise that with `falcon serve --graceful-stop` if you hold many connections per process. WebSocket compression (permessage-deflate) is not negotiated, because it keeps about 150 KB of state per connection.
 
+### Running in Rails
+
+- Set `config.active_support.isolation_level = :fiber` in `config/application.rb`. Falcon runs every request of a process in one thread, and they would share `CurrentAttributes` and database connections otherwise.
+- Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
+- Operations, updates and the callbacks run in the application's executor. Database connections that they lease go back to the pool when they end, and not when the client disconnects. Fields that a dataloader resolves run in fibers of their own, so call `with_connection` there instead of `lease_connection`.
+
 ### Authenticating with a Rails session cookie
 
 ```ruby

@@ -18,7 +18,6 @@ module GraphQL
         def initialize(url: nil, **options)
           super()
           @arguments = [*url, { client_encoding: "UTF8", **options }]
-          @publish_lock = Thread::Mutex.new
           @publisher = @subscriber = nil
         end
 
@@ -28,7 +27,12 @@ module GraphQL
             raise PayloadTooLarge, "the event takes #{message.bytesize} bytes, but NOTIFY takes at most #{MAX_BYTES}"
           end
 
-          @publish_lock.synchronize { notify(message) }
+          exclusively(-> { notify(message) }) do
+            connection = PG.connect(*@arguments)
+            send_notify(connection, message)
+          ensure
+            connection&.close
+          end
         end
 
         def close
@@ -64,10 +68,14 @@ module GraphQL
           discard_publisher if @publisher && @publisher_pid != Process.pid
           @publisher_pid = Process.pid
           @publisher ||= PG.connect(*@arguments)
-          @publisher.exec_params("SELECT pg_notify($1, $2)", [CHANNEL, message])
+          send_notify(@publisher, message)
         rescue PG::ConnectionBad, PG::UnableToSend
           close_publisher
           raise
+        end
+
+        def send_notify(connection, message)
+          connection.exec_params("SELECT pg_notify($1, $2)", [CHANNEL, message])
         end
 
         # After a fork the socket still belongs to the parent, and finishing the connection would end the parent's.

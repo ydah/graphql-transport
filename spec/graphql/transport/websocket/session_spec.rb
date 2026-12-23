@@ -191,8 +191,17 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       socket = acknowledged(max_outbox: 2)
       subscribe_post(socket, "1", "8.2-1013", "post { id }")
       settle(socket)
-      3.times { trigger("8.2-1013", "flood") }
+      def socket.drain = sleep(0.1)
+      4.times { trigger("8.2-1013", "flood") }
+      expect(socket.receive).to include("type" => "next")
       expect(socket.receive).to eq("close" => [1013, "Try again later"])
+    end
+
+    it "cuts a reason that a close frame cannot hold" do
+      socket = acknowledged
+      2.times { subscribe(socket, "a#{"é" * 100}", "{ slow(seconds: 1) }") }
+      code, reason = socket.receive["close"]
+      expect([code, reason]).to eq([4409, "Subscriber for a#{"é" * 53}"])
     end
   end
 
@@ -309,6 +318,30 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     end
   end
 
+  it "releases everything when the socket fails again while the session ends" do
+    config = GraphQL::Transport::WebSocket::Config.new(schema: TestApp::Schema, allowed_origins: :any)
+    socket = FakeSocket.new
+    fiber = nil
+    before = GraphQL::Transport.stats
+    task = Async do
+      fiber = Fiber.current
+      GraphQL::Transport::WebSocket::Session.new(socket, nil, config).run
+    end
+    socket.send_json(type: "connection_init")
+    socket.receive
+    subscribe(socket, "0", "{ slow(seconds: 60) }")
+    subscribe_post(socket, "1", "failing-socket")
+    settle(socket)
+    def socket.drain = sleep(0.1)
+    2.times { trigger("failing-socket", "x") }
+    socket.disconnect
+    sleep 0.01
+    Fiber.scheduler.raise(fiber, IOError.new("stream closed in another thread"))
+    expect { task.wait }.to raise_error(IOError)
+    sleep 0.2
+    expect(GraphQL::Transport.stats).to eq(before)
+  end
+
   describe "§8.5 keepalive" do
     it "pings after the interval and closes when no pong arrives in time" do
       socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
@@ -321,6 +354,20 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       def socket.drain = sleep
       sessions.last.last.wait
       expect(socket.dropped_with).to eq([4408, "Pong timeout"])
+    end
+
+    it "keeps a client that answers pings but takes long to read what is queued" do
+      socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
+      subscribe_post(socket, "1", "8.5-slow", "post { id }")
+      settle(socket)
+      def socket.drain = sleep(0.02)
+      30.times { trigger("8.5-slow", "flood") }
+      events = 0
+      while events < 30
+        message = socket.receive
+        message["type"] == "ping" ? socket.send_json(type: "pong") : events += 1
+        expect(message).not_to have_key("close")
+      end
     end
 
     it "keeps the connection while the client answers with pong" do

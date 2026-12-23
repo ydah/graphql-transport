@@ -21,6 +21,62 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
   end
 
+  it "completes every subscriber of a broadcast that ends without a last value" do
+    sockets = Array.new(3) { acknowledged }
+    sockets.each { |socket| subscribe_post(socket, "1", "stop-all", "post { title }") }
+    settle(*sockets)
+    trigger("stop-all", "stop")
+    expect(sockets.map(&:receive)).to all(eq("id" => "1", "type" => "complete"))
+  end
+
+  it "delivers to every subscriber, in order, although the task that triggers is stopped" do
+    slow = Class.new(TestApp::PostUpdated) do
+      graphql_name "SlowPostUpdated"
+      self.updates = 0
+      define_method(:update) { |id:| super(id: id).tap { sleep 0.05 } }
+    end
+    subscription_type = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Subscription"
+      field :post_updated, subscription: slow
+    end
+    schema = Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      subscription subscription_type
+      use GraphQL::Transport::Subscriptions
+    end
+    sockets = Array.new(2) { acknowledged(schema: schema) }
+    sockets.each { |socket| subscribe_post(socket, "1", "1", "post { title }") }
+    settle(*sockets)
+    trigger = lambda do |title|
+      Async { schema.subscriptions.trigger(:post_updated, { id: "1" }, { "id" => "1", "title" => title }) }
+    end
+    %w[a b].map { |title| trigger.call(title) }.each(&:stop)
+    results = sockets.map { |socket| Array.new(2) { socket.receive.dig("payload", "data", "postUpdated", "post") } }
+    expect(results).to eq([[{ "title" => "a" }, { "title" => "b" }]] * 2)
+  end
+
+  it "publishes from a fiber that cannot wait for the one that is publishing" do
+    remote = Class.new(GraphQL::Transport::Broker::Remote) do
+      def publish(_channel, payload) = exclusively(-> { sleep(0.05) && "shared #{payload}" }) { "own #{payload}" }
+    end.new
+    first = Async { remote.publish("topic", 1) }
+    blocking = Fiber.new(blocking: true) { remote.publish("topic", 2) }.resume
+    expect([first.wait, blocking, remote.publish("topic", 3)]).to eq(["shared 1", "own 2", "shared 3"])
+  end
+
+  it "runs operations, updates and callbacks in the executor of a Rails application" do
+    wrapped = 0
+    executor = Object.new
+    executor.define_singleton_method(:wrap) { |&block| (wrapped += 1) && block.call }
+    stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
+    socket = acknowledged
+    subscribe_post(socket, "1", "in-executor", "post { title }")
+    settle(socket)
+    trigger("in-executor", "x")
+    socket.receive
+    expect(wrapped).to eq(3)
+  end
+
   it "refuses to trigger with an object that would reach subscribers as its to_s" do
     opaque = Class.new { def self.name = "Post" }.new
     [opaque, { post: opaque }, [1, { "a" => [opaque] }], Struct.new(:id).new(1)].each do |object|

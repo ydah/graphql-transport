@@ -7,6 +7,7 @@
 - `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - Connections close with 1001 when the server stops
+- Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed
@@ -20,6 +21,13 @@
 
 ### Fixed
 
+- A client that disappeared while messages were queued for it could leave its connection, subscriptions and queue in memory for good
+- With `broadcast: true`, an `unsubscribe` without a value ended the subscription of one client only
+- A client that answered pings but took long to read what was queued was closed with 4408. Pings are now sent ahead of the queue
+- `trigger` from a mutation raised `ThreadError` with the Redis and PostgreSQL brokers when the schema used `GraphQL::Dataloader` and another `trigger` was running
+- A subscriber whose `max_outbox` was exceeded by a mutation in a schema with `GraphQL::Dataloader` kept the others from getting the event
+- With the memory broker, a client that disconnected during its mutation kept the remaining subscribers from getting the event
+- A close reason is cut to the 123 bytes that a close frame can hold
 - `max_message_bytes` bounds the memory a message takes while it arrives, also when it is fragmented or compressed
 - `max_outbox` had no effect on a client that stopped reading, because a queue in Falcon took every message
 - A connection timed out with 4408 while `on_connect` was still running

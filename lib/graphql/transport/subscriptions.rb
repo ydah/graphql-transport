@@ -101,23 +101,33 @@ module GraphQL
         by_fingerprint = @events[topic] or return
         object = GraphQL::Subscriptions::Serialize.load(payload)
         Instrumentation.instrument("deliver", { topic: topic }) do |event|
-          event[:count] = by_fingerprint.values.sum { |events| deliver_once(events.keys, object) }
+          event[:count] = by_fingerprint.values.sum { |events| Executor.wrap { deliver_once(events.keys, object) } }
         end
       end
 
       # Subscribers that share a fingerprint (broadcast: true) share one execution and its JSON.
       def deliver_once(events, object)
-        first = events.first or return 0 # delivering to other subscribers ended these
-        result = execute_update(first.context[:subscription_id], first, object) or return 0
+        events.each_with_index do |event, index|
+          id = event.context[:subscription_id]
+          result = execute_update(id, event, object)
+          return deliver_result(events.drop(index), result) if result
+          return 0 if @queries.key?(id) # there is no update
+
+          # The update ended this one subscription, and has to run for the next one too.
+        end
+        0
+      rescue StandardError => e
+        Console.error(self, "Failed to deliver #{events.first.topic}", e)
+        0
+      end
+
+      def deliver_result(events, result)
         payload = JSON.generate(result.to_h)
         events.each { |event| deliver_json(event.context[:subscription_id], payload) }
         if result.context.namespace(:subscriptions)[:final_update]
           events.each { |event| delete_subscription(event.context[:subscription_id]) }
         end
         events.size
-      rescue StandardError => e
-        Console.error(self, "Failed to deliver #{first.topic}", e)
-        0
       end
     end
   end
