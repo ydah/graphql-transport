@@ -17,6 +17,7 @@ module GraphQL
           @config = RedisClient.config(url: url, **)
           @publisher = @config.new_client
           @publish_lock = Thread::Mutex.new
+          @send_lock = Thread::Mutex.new
           @handlers = {}
           @pubsub = nil
           @listener = nil
@@ -56,7 +57,7 @@ module GraphQL
 
         # A failed write means the connection is down; the listener subscribes every channel again on reconnect.
         def send_command(*command)
-          @pubsub&.call(*command)
+          @send_lock.synchronize { @pubsub&.call(*command) }
         rescue RedisClient::Error
           nil
         end
@@ -66,11 +67,11 @@ module GraphQL
           reconnecting = false
           loop do
             @pubsub = @config.new_client.pubsub
-            @pubsub.call("SUBSCRIBE", *@handlers.keys) unless @handlers.empty?
+            @send_lock.synchronize { @pubsub.call("SUBSCRIBE", *@handlers.keys) } unless @handlers.empty?
             Instrumentation.instrument("broker", { event: :reconnect }) if reconnecting
             delay = 1
             receive_events
-          rescue RedisClient::ConnectionError => e
+          rescue RedisClient::Error => e
             Console.warn(self, "Redis subscriber connection lost, reconnecting in #{delay}s", e)
             @pubsub&.close
             @pubsub = nil

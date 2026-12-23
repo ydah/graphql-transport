@@ -66,6 +66,28 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(["after reconnect", "other:too"])
   end
 
+  it "keeps reconnecting when Redis answers the reconnection with an error" do
+    connections = 0
+    refuse = Module.new do
+      define_method(:connect) do |config, &block|
+        connections += 1
+        raise RedisClient::CommandError, "LOADING Redis is loading the dataset in memory" if connections == 2
+
+        super(config, &block)
+      end
+    end
+    broker = described_class.new(url: url, id: client_name, middlewares: [refuse])
+    broker.subscribe(channel) { |payload| received << payload }
+    wait_until { subscribers == 1 }
+    kill_subscriber_connection
+    wait_until { subscribers.zero? }
+    wait_until(timeout: 8) { subscribers == 1 }
+    publisher.publish(channel, "after the error")
+    expect(received.pop(timeout: 2)).to eq("after the error")
+  ensure
+    broker&.close
+  end
+
   it "publishes broker.graphql_transport when it reconnects" do
     events = []
     callback = ->(_name, _start, _finish, _id, payload) { events << payload }
