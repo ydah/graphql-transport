@@ -23,7 +23,7 @@ module GraphQL
           @context = nil
           @close_code = nil
           @timers = { expire_init: now + config.connection_init_timeout } # method => when to call it
-          @pinged_at = @last_pong_at = nil
+          @pinged_at = @last_pong_at = @revalidation = nil
         end
 
         def run
@@ -69,6 +69,23 @@ module GraphQL
           @outbox.push(text)
         end
 
+        # In its own task, because the writer calls this and on_revalidate may take long.
+        def revalidate
+          @timers[:revalidate] = now + @config.revalidate_every
+          return if @revalidation&.running?
+
+          @revalidation = @barrier.async do
+            close(4403, "Forbidden") unless @config.on_revalidate.call(@context)
+          rescue StandardError => e
+            fail_with(e)
+          end
+        end
+
+        def fail_with(error)
+          Console.error(self, error)
+          close(4500, "Internal server error")
+        end
+
         # Keeps reading after the server closed, until the client answers with its close frame.
         def read_loop
           loop do
@@ -84,8 +101,7 @@ module GraphQL
         def dispatch(message)
           handle(message)
         rescue StandardError => e
-          Console.error(self, e)
-          close(4500, "Internal server error")
+          fail_with(e)
         end
 
         def handle(message)
@@ -112,9 +128,9 @@ module GraphQL
 
           @context = context
           @state = :acknowledged
-          @timers[:send_ping] = now + @config.keepalive if @config.keepalive.positive?
+          start_timers
           push(type: "connection_ack")
-          # Lets the writer pick up the timer and send this before the client's next message can close the connection.
+          # Lets the writer pick up the timers and send this before the client's next message can close the connection.
           Async::Task.current.yield
         end
 
@@ -145,8 +161,7 @@ module GraphQL
           response = Execution.run(@config.schema, payload, context: context, allowed: @config.allowed_operations)
           respond(id, operation, response) if @operations[id].equal?(operation)
         rescue StandardError => e
-          Console.error(self, e)
-          close(4500, "Internal server error")
+          fail_with(e)
         end
 
         def respond(id, operation, response)
@@ -179,6 +194,11 @@ module GraphQL
             send(name)
           end
           (@timers.values.min - now).clamp(0..) if @timers.any? && @state != :closed
+        end
+
+        def start_timers
+          @timers[:send_ping] = now + @config.keepalive if @config.keepalive.positive?
+          @timers[:revalidate] = now + @config.revalidate_every if @config.revalidate_every
         end
 
         def expire_init

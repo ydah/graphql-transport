@@ -54,7 +54,8 @@ task :conformance do
   ].each_with_index do |(label, env, count, dir), index|
     puts "== conformance: #{label}"
     with_falcon(env: env, count: count, log: "tmp/conformance-#{index}.log") do |url|
-      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url), "node", "--test", "--test-force-exit", "test/conformance/#{dir}/*.test.mjs")
+      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url), "node", "--test", "--test-force-exit",
+         "test/conformance/#{dir}/*.test.mjs")
     end
   end
 end

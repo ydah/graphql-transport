@@ -246,6 +246,32 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     end
   end
 
+  describe "§9.1 revalidation" do
+    it "closes with 4403 once on_revalidate returns false for the connection's context" do
+      seen = []
+      socket = acknowledged(revalidate_every: 0.05, on_revalidate: ->(context) { (seen << context).size < 3 })
+      expect(socket.receive).to eq("close" => [4403, "Forbidden"])
+      expect(seen).to eq([{ user: "alice" }] * 3)
+    end
+
+    it "does not start another check while one is still running, and keeps answering meanwhile" do
+      calls = 0
+      on_revalidate = lambda do |_context|
+        calls += 1
+        sleep 0.3
+      end
+      socket = acknowledged(revalidate_every: 0.05, on_revalidate: on_revalidate)
+      sleep 0.2
+      settle(socket)
+      expect(calls).to eq(1)
+    end
+
+    it "closes with 4500 when on_revalidate raises" do
+      socket = acknowledged(revalidate_every: 0.05, on_revalidate: ->(_context) { raise "database down" })
+      expect(socket.receive).to eq("close" => [4500, "Internal server error"])
+    end
+  end
+
   describe "§9.3 limits" do
     it "answers a subscribe over max_operations_per_connection with an error" do
       socket = acknowledged(max_operations_per_connection: 1)
