@@ -164,15 +164,22 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive).to eq("close" => [4408, "Connection initialisation timeout"])
     end
 
-    it "does not time out while on_connect is still deciding" do
-      on_connect = lambda do |_payload, _request|
-        sleep 0.2
-        {}
+    context "when on_connect takes longer than connection_init_timeout" do
+      let(:options) { { connection_init_timeout: 0.1, on_connect: ->(_payload, _request) { sleep(0.2) && {} } } }
+
+      it "acknowledges, because connection_init arrived in time" do
+        socket = start(**options)
+        socket.send_json(type: "connection_init")
+        expect(socket.receive).to eq("type" => "connection_ack")
       end
-      socket = start(connection_init_timeout: 0.1, on_connect: on_connect)
-      2.times { socket.send_json(type: "connection_init") }
-      expect(socket.receive).to eq("type" => "connection_ack")
-      expect(socket.receive).to eq("close" => [4429, "Too many initialisation requests"])
+
+      it "4429 when a second connection_init arrives meanwhile" do
+        socket = start(**options)
+        2.times { socket.send_json(type: "connection_init") }
+        message = socket.receive
+        message = socket.receive if message["type"] == "connection_ack"
+        expect(message).to eq("close" => [4429, "Too many initialisation requests"])
+      end
     end
 
     it "4500 when a resolver raises a Ruby exception" do
@@ -282,6 +289,13 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
       expect(socket.receive).to eq("type" => "ping")
       expect(socket.receive).to eq("close" => [4408, "Pong timeout"])
+    end
+
+    it "drops a client that takes no data for as long as a ping and its pong may take" do
+      socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
+      def socket.drain = sleep
+      sessions.last.last.wait
+      expect(socket.closed?).to be(true)
     end
 
     it "keeps the connection while the client answers with pong" do

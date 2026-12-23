@@ -23,19 +23,19 @@ module GraphQL
           @operations = {} # operation id => Operation
           @context = nil
           @close_code = nil
-          @last_pong_at = nil
+          @timers = { expire_init: now + config.connection_init_timeout } # method => when to call it
+          @pinged_at = @last_pong_at = nil
         end
 
         def run
           started_at = now
-          writer = @barrier.async { @outbox.run }
-          @barrier.async { expire_init }
+          @writer = @barrier.async { write_outbox }
           read_loop
         ensure
           code = @close_code
           release_operations
           close(1000, "Normal Closure")
-          wait_for(writer)
+          wait_for_writer
           @barrier.stop
           Instrumentation.instrument("disconnect", { code: code, duration: now - started_at })
         end
@@ -106,8 +106,8 @@ module GraphQL
 
           @context = context
           @state = :acknowledged
-          push(type: "connection_ack")
-          @barrier.async { keepalive } if @config.keepalive.positive?
+          @timers[:send_ping] = now + @config.keepalive if @config.keepalive.positive?
+          push(type: "connection_ack") # wakes the writer, which picks up the timer
         end
 
         def subscribe(message)
@@ -180,21 +180,43 @@ module GraphQL
           type if type && !allowed.include?(type.to_sym)
         end
 
+        # A client that takes nothing for this long could not have answered a ping in time either.
+        def write_outbox
+          write_timeout = @config.keepalive + @config.pong_timeout if @config.pong_timeout.positive?
+          @outbox.run(write_timeout: write_timeout) { run_timers }
+        rescue Async::TimeoutError
+          close(4408, "Pong timeout")
+          @socket.close
+        end
+
+        # Returns the seconds until the next timer.
+        def run_timers
+          time = now
+          @timers.select { |_, at| at <= time }.each_key do |name|
+            @timers.delete(name)
+            send(name)
+          end
+          (@timers.values.min - now).clamp(0..) if @timers.any? && @state != :closed
+        end
+
         def expire_init
-          sleep @config.connection_init_timeout
           close(4408, "Connection initialisation timeout") if @state == :awaiting_init
         end
 
-        def keepalive
-          loop do
-            sleep @config.keepalive
-            pinged_at = now
-            push(type: "ping")
-            next unless @config.pong_timeout.positive?
-
-            sleep @config.pong_timeout
-            return close(4408, "Pong timeout") unless @last_pong_at && @last_pong_at >= pinged_at
+        def send_ping
+          push(type: "ping")
+          @pinged_at = now
+          if @config.pong_timeout.positive?
+            @timers[:check_pong] = @pinged_at + @config.pong_timeout
+          else
+            @timers[:send_ping] = @pinged_at + @config.keepalive
           end
+        end
+
+        def check_pong
+          return close(4408, "Pong timeout") unless @last_pong_at && @last_pong_at >= @pinged_at
+
+          @timers[:send_ping] = now + @config.keepalive
         end
 
         def release_operations
@@ -217,12 +239,13 @@ module GraphQL
 
         def drop_unresponsive_client
           sleep CLOSE_TIMEOUT
+          @writer.stop # it may hold the stream's write lock
           @socket.close
         end
 
         # The outbox only has the close frame left to write, but a peer that stopped reading could block it forever.
-        def wait_for(writer)
-          Async::Task.current.with_timeout(5) { writer.wait }
+        def wait_for_writer
+          Async::Task.current.with_timeout(5) { @writer.wait }
         rescue Async::TimeoutError
           nil
         end

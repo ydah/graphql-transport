@@ -34,15 +34,26 @@ module GraphQL
           @queue.close
         end
 
-        def run
-          while (message = @queue.pop)
-            @socket.write(JSON.generate(message))
-            @socket.flush
-            @socket.drain
+        # The block runs before every wait and returns the seconds until it wants to run again, or nil. This saves
+        # the session a task for its timers. A write that takes longer than write_timeout raises Async::TimeoutError.
+        def run(write_timeout: nil)
+          until @queue.empty? && @queue.closed?
+            message = @queue.pop(timeout: yield) or next
+            next write(message) unless write_timeout
+
+            Async::Task.current.with_timeout(write_timeout) { write(message) }
           end
           @socket.send_close(*@close_frame)
         rescue *DISCONNECTED
           nil
+        end
+
+        private
+
+        def write(message)
+          @socket.write(JSON.generate(message))
+          @socket.flush
+          @socket.drain
         end
       end
     end
