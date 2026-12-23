@@ -96,12 +96,34 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
       body.close
     end
 
+    it "is released once on_revalidate returns false, whether or not events arrive" do
+      seen = []
+      options = { revalidate_every: 0.05, on_revalidate: ->(context) { (seen << context).size < 3 }, keepalive: 0.04 }
+      body = post({ query: subscription }, **options).last
+      trigger("first")
+      expect(body.read).to eq(updated("first"))
+      expect { 10.times { expect(body.read).to eq(":\n\n") } }
+        .to raise_error(GraphQL::Transport::SSE::Stream::Aborted, /revoked/)
+      expect(seen).to eq([{ user: "alice" }] * 3)
+      expect(handlers).to be_empty
+    end
+
     it "is released and its response aborted once max_outbox events wait for a slow client" do
       body = post({ query: subscription }, max_outbox: 2).last
       3.times { trigger("x") }
       expect(handlers).to be_empty
       expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
     end
+  end
+
+  it "releases the subscription when on_revalidate raises" do
+    body = post({ query: subscription }, revalidate_every: 0.01, on_revalidate: ->(_context) { raise "database down" })
+    expect { body.last.read }.to raise_error("database down")
+    expect(handlers).to be_empty
+  end
+
+  it "requires on_revalidate with revalidate_every" do
+    expect { app(revalidate_every: 60) }.to raise_error(ArgumentError, /on_revalidate/)
   end
 
   describe "refusals" do

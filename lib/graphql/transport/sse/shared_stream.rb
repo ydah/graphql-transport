@@ -27,8 +27,8 @@ module GraphQL
           def deliver(_operation_id, payload) = @stream.deliver(@id, payload)
         end
 
-        def initialize(config, shutdown, &on_close)
-          super(config, shutdown)
+        def initialize(config, shutdown, context, &on_close)
+          super(config, shutdown, context)
           @on_close = on_close
           @operations = {} # operation id => Operation
         end

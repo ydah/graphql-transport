@@ -49,10 +49,9 @@ module GraphQL
         end
 
         def reserve(request)
-          return text_response(403, "Forbidden") unless @config.on_connect.call(nil, request)
-
+          context = @config.on_connect.call(nil, request) or return text_response(403, "Forbidden")
           token = SecureRandom.urlsafe_base64(32)
-          stream = SharedStream.new(@config, @shutdown) do
+          stream = SharedStream.new(@config, @shutdown, context) do
             @reserved.delete(token)
             @open.delete(token)
           end

@@ -104,6 +104,7 @@ The options `schema:`, `allowed_origins:`, `on_connect:` and `allowed_operations
 | `keepalive:` | `25` | Seconds without an event after which a comment is sent; `0` disables. Over HTTP/1.1 a client that went away is noticed only when something is sent, so its subscription may stay for up to about two of these intervals |
 | `max_message_bytes:` | `65536` | A larger request body gets HTTP 413 |
 | `max_outbox:` | `1000` | Events that may wait for a client that reads slowly; more aborts the response, which `graphql-sse` retries |
+| `revalidate_every:`, `on_revalidate:` | `nil` | As above, but a client whose access was revoked sees an aborted response. If it connects again, `on_connect` decides |
 | `single_connection:` | `false` | Whether to serve the "single connection mode" too |
 | `max_operations_per_connection:` | `100` | An operation beyond this on one shared stream gets HTTP 429 |
 
@@ -129,6 +130,8 @@ The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes
 ### Share executions with `broadcast: true`
 
 By default graphql-ruby re-runs a subscription's query once per subscriber for every event, so each subscriber gets a result built with its own context. When subscribers of a topic can share one result, pass `broadcast: true` to `use GraphQL::Transport::Subscriptions` and mark the subscription field and every field its queries select as `broadcastable: true` (or set `default_broadcastable: true`). Subscribers whose queries are identical then share one execution per event. See [graphql-ruby's broadcast guide](https://graphql-ruby.org/subscriptions/broadcast.html).
+
+For subscriptions that need a result of their own per subscriber, `use GraphQL::Transport::Subscriptions, validate_update: false` skips the validation of a query that was already validated when the client subscribed. It took 17 to 22% of the CPU time of a delivery in our measurement. Do not use it if fields can become invisible to a client that has already subscribed, because updates then no longer check for that.
 
 ### Brokers
 

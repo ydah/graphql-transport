@@ -15,16 +15,19 @@ module GraphQL
         KEEPALIVE = ":\n\n"
         COMPLETE = "event: complete\ndata: \n\n"
 
-        def initialize(config, shutdown)
+        # context is what on_connect returned.
+        def initialize(config, shutdown, context)
           super()
           @config = config
           @shutdown = shutdown
+          @context = context
           @events = Thread::Queue.new
           @subscription_id = nil
-          @aborted = nil
+          @aborted = @revalidate_at = nil
         end
 
         def open
+          @revalidate_at = now + @config.revalidate_every if @config.revalidate_every
           Stats.add(self)
           self
         end
@@ -32,8 +35,8 @@ module GraphQL
         def operation_count = 1
         def outbox_size = @events.size
 
-        def run(payload, context:, allowed:)
-          context = context.merge(transport: { session: self, operation_id: nil })
+        def run(payload, allowed:)
+          context = @context.merge(transport: { session: self, operation_id: nil })
           response = Execution.run(@config.schema, payload, context: context, allowed: allowed)
           deliver(nil, JSON.generate(response)) unless @subscription_id && response == { "data" => {} }
           complete unless @subscription_id
@@ -53,11 +56,13 @@ module GraphQL
 
         # The comment keeps proxies from timing out, and over HTTP/1 it is what reveals that the client has gone.
         def read
-          event = @events.pop(timeout: (@config.keepalive if @config.keepalive.positive?))
-          return event if event
-          raise Aborted, @aborted if @aborted
-
-          KEEPALIVE unless @events.closed?
+          keepalive_at = now + @config.keepalive if @config.keepalive.positive?
+          loop do
+            revalidate if due?(@revalidate_at)
+            event = pop_until([keepalive_at, @revalidate_at].compact.min)
+            return event if event || @events.closed?
+            return KEEPALIVE if due?(keepalive_at)
+          end
         end
 
         def shut_down = abort_with("the server is stopping")
@@ -71,6 +76,28 @@ module GraphQL
         end
 
         private
+
+        def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        def due?(time) = time && time <= now
+
+        def pop_until(time)
+          event = @events.pop(timeout: time && (time - now).clamp(0..))
+          raise Aborted, @aborted if event.nil? && @aborted
+
+          event
+        end
+
+        # A client that connects again is up to on_connect.
+        def revalidate
+          return @revalidate_at = nil if @events.closed?
+
+          @revalidate_at = now + @config.revalidate_every
+          abort_with("the client's access was revoked") unless @config.on_revalidate.call(@context)
+        rescue StandardError
+          close
+          raise
+        end
 
         def push(event)
           return if @events.closed?
