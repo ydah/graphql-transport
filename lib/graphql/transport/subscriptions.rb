@@ -55,13 +55,13 @@ module GraphQL
 
       private
 
+      # The event is in the table before the broker subscribes: a broker may switch fibers there, and the
+      # subscription may be deleted meanwhile.
       def add_event(event)
         topic = event.topic
-        unless @events.key?(topic)
-          @events[topic] = {}
-          @broker.subscribe(CHANNEL_PREFIX + topic) { |payload| handle_event(topic, payload) }
-        end
-        (@events[topic][event.fingerprint] ||= []) << event
+        new_topic = !@events.key?(topic)
+        ((@events[topic] ||= {})[event.fingerprint] ||= []) << event
+        @broker.subscribe(CHANNEL_PREFIX + topic) { |payload| handle_event(topic, payload) } if new_topic
       end
 
       def remove_event(event)
