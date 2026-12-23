@@ -4,6 +4,8 @@ require "json"
 
 # Stands in for an Async::WebSocket connection: the spec plays the client side.
 class FakeSocket
+  attr_reader :dropped_with
+
   def initialize
     @inbound = Thread::Queue.new
     @outbound = Thread::Queue.new
@@ -30,6 +32,10 @@ class FakeSocket
   def send_close(code, reason) = @outbound << { "close" => [code, reason] }
 
   # The server dropped the connection; reads end as if the client hung up.
-  def close = @inbound.close
+  def close(code = 1000, reason = "")
+    @dropped_with = [code, reason]
+    @inbound.close
+  end
+
   def closed? = @inbound.closed?
 end

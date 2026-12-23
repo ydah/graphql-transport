@@ -113,7 +113,9 @@ module GraphQL
           @context = context
           @state = :acknowledged
           @timers[:send_ping] = now + @config.keepalive if @config.keepalive.positive?
-          push(type: "connection_ack") # wakes the writer, which picks up the timer
+          push(type: "connection_ack")
+          # Lets the writer pick up the timer and send this before the client's next message can close the connection.
+          Async::Task.current.yield
         end
 
         def subscribe(message)
@@ -166,7 +168,7 @@ module GraphQL
           @outbox.run(write_timeout: write_timeout) { run_timers }
         rescue Async::TimeoutError
           close(4408, "Pong timeout")
-          @socket.close
+          @socket.close(4408, "Pong timeout")
         end
 
         # Returns the seconds until the next timer.
@@ -214,13 +216,14 @@ module GraphQL
           @state = :closed
           @close_code = code
           @outbox.close(code, reason)
-          @barrier.async { drop_unresponsive_client }
+          @barrier.async { drop_unresponsive_client(code, reason) }
         end
 
-        def drop_unresponsive_client
+        # The writer may not have got to the close frame, so this sends the code as well.
+        def drop_unresponsive_client(code, reason)
           sleep CLOSE_TIMEOUT
           @writer.stop # it may hold the stream's write lock
-          @socket.close
+          @socket.close(code, reason)
         end
 
         # The outbox only has the close frame left to write, but a peer that stopped reading could block it forever.

@@ -176,9 +176,8 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       it "4429 when a second connection_init arrives meanwhile" do
         socket = start(**options)
         2.times { socket.send_json(type: "connection_init") }
-        message = socket.receive
-        message = socket.receive if message["type"] == "connection_ack"
-        expect(message).to eq("close" => [4429, "Too many initialisation requests"])
+        expect(socket.receive).to eq("type" => "connection_ack")
+        expect(socket.receive).to eq("close" => [4429, "Too many initialisation requests"])
       end
     end
 
@@ -280,7 +279,7 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       subscribe(socket, "1", "{ ping }")
       socket.receive
       sessions.last.last.wait
-      expect(socket.closed?).to be(true)
+      expect(socket.dropped_with).to eq([4401, "Unauthorized"])
     end
   end
 
@@ -295,7 +294,7 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
       def socket.drain = sleep
       sessions.last.last.wait
-      expect(socket.closed?).to be(true)
+      expect(socket.dropped_with).to eq([4408, "Pong timeout"])
     end
 
     it "keeps the connection while the client answers with pong" do
