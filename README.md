@@ -1,6 +1,6 @@
 # graphql-transport
 
-Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol, so the official `graphql-ws` client and Apollo Client's `GraphQLWsLink` can run queries, mutations and subscriptions against it. The server is pure Ruby on [Falcon](https://github.com/socketry/falcon) and [async-websocket](https://github.com/socketry/async-websocket). Subscriptions use graphql-ruby's own API (`GraphQL::Schema::Subscription`, `trigger`, `broadcast: true`), and events reach every server process through a broker (in-memory or Redis).
+Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol, so the official `graphql-ws` client and Apollo Client's `GraphQLWsLink` can run queries, mutations and subscriptions against it. The server is pure Ruby on [Falcon](https://github.com/socketry/falcon) and [async-websocket](https://github.com/socketry/async-websocket). It also serves [GraphQL over Server-Sent Events](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md) to the `graphql-sse` client. Subscriptions use graphql-ruby's own API (`GraphQL::Schema::Subscription`, `trigger`, `broadcast: true`), and events reach every server process through a broker (in-memory, Redis or PostgreSQL).
 
 ## Installation
 
@@ -9,6 +9,7 @@ Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transp
 gem "graphql-transport"
 gem "falcon"
 gem "redis-client" # only for GraphQL::Transport::Broker::Redis
+gem "pg"           # only for GraphQL::Transport::Broker::PostgreSQL
 ```
 
 ## Usage
@@ -53,11 +54,15 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 | `keepalive:` | `25` | Seconds between server `ping` messages after `connection_ack`; `0` disables |
 | `pong_timeout:` | `10` | Seconds to wait for `pong` after a server `ping` before closing with 4408; `0` disables |
 | `max_operations_per_connection:` | `100` | A `subscribe` beyond this gets an `error` message |
-| `max_message_bytes:` | `65536` | A larger message closes the connection with 4400 |
-| `max_outbox:` | `1000` | Queued outgoing messages per connection; more closes with 1013, which `graphql-ws` retries |
+| `max_message_bytes:` | `65536` | A larger message closes the connection with 4400, without being read into memory |
+| `max_outbox:` | `1000` | Outgoing messages that may wait for a client that reads slowly; more closes with 1013, which `graphql-ws` retries |
 | `allowed_operations:` | `%i[query mutation subscription]` | Other operation types get an `error` message |
+| `revalidate_every:` | `nil` | Seconds between calls of `on_revalidate` on an open connection; `nil` disables |
+| `on_revalidate:` | `nil` | Called with the context `on_connect` returned. Return `false`/`nil` to close with 4403, for example when the user's access was revoked. Required with `revalidate_every:` |
 
 Operation context gets `transport: { session:, operation_id: }` merged into the `on_connect` Hash. Limit query cost with the schema's own `max_complexity` and `max_depth`.
+
+A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408. When the server stops, connections close with 1001 and `graphql-ws` reconnects. Falcon kills its workers 1 second after asking them to stop; raise that with `falcon serve --graceful-stop` if you hold many connections per process. WebSocket compression (permessage-deflate) is not negotiated, because it keeps about 150 KB of state per connection.
 
 ### Authenticating with a Rails session cookie
 
@@ -71,6 +76,33 @@ on_connect: ->(_payload, request) {
 
 Keep `allowed_origins` strict when authenticating with cookies: browsers send cookies with WebSocket upgrades from any site.
 
+### GraphQL over Server-Sent Events
+
+For clients that cannot use WebSockets, mount this endpoint next to the other one. Both share the schema's subscriptions and broker:
+
+```ruby
+GRAPHQL_SSE = GraphQL::Transport::SSE::App.new(
+  schema: AppSchema,
+  allowed_origins: ["https://app.example.com"],
+  on_connect: ->(_payload, request) { # _payload is always nil
+    user = User.find_by_api_token(request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer "))
+    user ? { current_user: user } : false # false answers 403
+  },
+)
+```
+
+It implements the "distinct connections mode" of the [graphql-sse protocol](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md): each operation is one request, and its response streams `next` events and then `complete`. This is the default mode of the `graphql-sse` client; `singleConnection: true` is not supported. Browsers allow only 6 connections per host over HTTP/1.1, so serve it over HTTP/2.
+
+Requests are a `POST` with a JSON body, or a `GET` with `query`, `operationName` and `variables` parameters, which cannot run a mutation. Both need `Accept: text/event-stream`. The endpoint checks `Origin` but does not send CORS headers; add them with a middleware such as rack-cors for pages of other origins.
+
+The options `schema:`, `allowed_origins:`, `on_connect:` and `allowed_operations:` work as above, and these differ:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `keepalive:` | `25` | Seconds without an event after which a comment is sent; `0` disables. Over HTTP/1.1 a client that went away is noticed only when something is sent, so its subscription may stay for up to about two of these intervals |
+| `max_message_bytes:` | `65536` | A larger request body gets HTTP 413 |
+| `max_outbox:` | `1000` | Events that may wait for a client that reads slowly; more aborts the response, which `graphql-sse` retries |
+
 ### Share executions with `broadcast: true`
 
 By default graphql-ruby re-runs a subscription's query once per subscriber for every event, so each subscriber gets a result built with its own context. When subscribers of a topic can share one result, pass `broadcast: true` to `use GraphQL::Transport::Subscriptions` and mark the subscription field and every field its queries select as `broadcastable: true` (or set `default_broadcastable: true`). Subscribers whose queries are identical then share one execution per event. See [graphql-ruby's broadcast guide](https://graphql-ruby.org/subscriptions/broadcast.html).
@@ -81,10 +113,13 @@ By default graphql-ruby re-runs a subscription's query once per subscriber for e
 |---|---|---|
 | `GraphQL::Transport::Broker::Memory` (default) | One process (`falcon --count 1`), development, tests | In process |
 | `GraphQL::Transport::Broker::Redis.new(url:, **redis_client_options)` | Several processes or hosts | At most once |
+| `GraphQL::Transport::Broker::PostgreSQL.new(url:, **pg_connect_options)` | Several processes or hosts, without Redis | At most once |
 
-Each process keeps its own connections' subscriptions in memory and subscribes to one Redis channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record.
+Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record.
 
-Delivery is at most once. Events published while a process's Redis subscriber connection is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. If a client must not miss updates, have it re-query the current state when it reconnects.
+Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. If a client must not miss updates, have it re-query the current state when it reconnects.
+
+The PostgreSQL broker uses `LISTEN` and `NOTIFY` on two connections of its own per process, so `trigger` publishes at once even inside a transaction of your application. An event, which is the topic and the serialized object, can take at most 7,999 bytes; a larger one raises `GraphQL::Transport::Broker::PostgreSQL::PayloadTooLarge` in `trigger`. ActiveRecord objects are small, since they travel as GlobalIDs. All topics share the channel `graphql_transport`, so every process receives every event. `LISTEN` does not work through PgBouncer's transaction pooling; connect to PostgreSQL directly.
 
 ### Instrumentation
 
@@ -98,7 +133,7 @@ When ActiveSupport::Notifications is loaded, these events are published:
 | `disconnect.graphql_transport` | `code` (the close code the server sent, `nil` when the client closed), `duration` |
 | `broker.graphql_transport` | `event: :reconnect` |
 
-Queries and variables are never logged.
+The SSE endpoint publishes no `connect` and `disconnect`. Queries and variables are never logged.
 
 ## Supported versions
 
@@ -109,29 +144,29 @@ Queries and variables are never logged.
 | falcon | 0.5x (tested with 0.57.0) |
 | async / async-websocket | 2.x / >= 0.30 |
 | redis-client | 0.2x and later, for the Redis broker |
+| pg | 1.x (tested with 1.7.1), for the PostgreSQL broker |
 | graphql-ws client | 6.x (conformance-tested with 6.5.0) |
+| graphql-sse client | 2.x (conformance-tested with 2.6.4) |
 
 With `GraphQL::Execution::Next`, fields that return Hashes need `hash_key:`, and fields backed by instance methods need one of Next's resolver options (`resolve_static:`, `resolve_each:`, `resolve_batch:` or `resolve_legacy_instance_method:`).
 
-## Limitations of 0.1
+## Limitations
 
 - Falcon is required. Puma is not supported.
-- GraphQL over Server-Sent Events is not implemented yet.
+- GraphQL over Server-Sent Events supports the distinct connections mode only.
 - Delivery across processes is at most once (see Brokers).
-- `max_message_bytes` is checked after a message has been received in full, so it does not bound the memory used while a very large message arrives.
-- Server shutdown does not send 1001 (Going Away) yet.
 - `@defer` and `@stream` are not supported.
 
 ## Development
 
 ```sh
 bin/setup
-bundle exec rake               # specs (need Redis on localhost:6379, or REDIS_URL) and RuboCop
+bundle exec rake               # specs and RuboCop
 (cd test/conformance && npm ci)
-bundle exec rake conformance   # graphql-ws 6.5.0 client against Falcon, plus a 2-process Redis test
+bundle exec rake conformance   # the graphql-ws and graphql-sse clients against Falcon, also with 2 processes
 ```
 
-`compose.yml` starts Redis and PostgreSQL if they are not installed locally.
+Both need Redis on localhost:6379 (or `REDIS_URL`) and a local PostgreSQL database `graphql_transport_test` (or `POSTGRES_URL`). `compose.yml` starts Redis and PostgreSQL if they are not installed locally; its PostgreSQL needs `POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/graphql_transport_test`.
 
 ## License
 

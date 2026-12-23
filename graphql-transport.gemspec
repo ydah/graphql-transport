@@ -11,7 +11,8 @@ Gem::Specification.new do |spec|
   spec.summary = "graphql-transport-ws server for graphql-ruby subscriptions on Falcon"
   spec.description = <<~DESC.tr("\n", " ").strip
     Serves a graphql-ruby schema over the graphql-transport-ws protocol so the official graphql-ws client
-    and Apollo Client can subscribe to it. Delivers events across processes through a Memory or Redis broker.
+    and Apollo Client can subscribe to it, and over Server-Sent Events. Delivers events across processes
+    through a Memory, Redis or PostgreSQL broker.
   DESC
   spec.homepage = "https://github.com/ydah/graphql-transport"
   spec.license = "MIT"

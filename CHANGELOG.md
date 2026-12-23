@@ -1,5 +1,28 @@
 ## [Unreleased]
 
+### Added
+
+- `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol
+- `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
+- `revalidate_every:` and `on_revalidate:`, which close a connection whose access was revoked
+- Connections close with 1001 when the server stops
+
+### Changed
+
+- WebSocket compression (permessage-deflate) is no longer negotiated. With the timers now in one task, an idle connection takes about 200 KB instead of 440 KB
+- The result of a broadcast subscription is serialized once for all its subscribers
+- Removing a subscription no longer takes time proportional to the subscribers of its topic
+- A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408
+
+### Fixed
+
+- `max_message_bytes` bounds the memory a message takes while it arrives, also when it is fragmented or compressed
+- `max_outbox` had no effect on a client that stopped reading, because a queue in Falcon took every message
+- A connection timed out with 4408 while `on_connect` was still running
+- A subscription completed while the broker subscribed to its topic closed the connection with 4500
+- The Redis broker stopped receiving events after Redis answered a reconnection with an error
+- `connection_ack` and the close code could get lost when a connection ended early
+
 ## [0.1.0] - 2026-12-20
 
 - Initial release

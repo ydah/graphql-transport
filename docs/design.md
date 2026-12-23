@@ -6,7 +6,7 @@ graphql-ruby のスキーマを、graphql-ws の公式クライアントや Apol
 |---|---|
 | 版 | 0.1（ドラフト） |
 | 作成日 | 2026-12-20 |
-| 状態 | v0.1 を実装済み（2026-12-20）。§18 のうち v0.1 の前に決める項目は決定済み。v0.2 の調査（作業手順書の手順 5〜7）の結果を §11〜§13、§17、§18 と docs/load-test.md に記録した |
+| 状態 | v0.1 を実装済み（2026-12-20）。§18 のうち v0.1 の前に決める項目は決定済み。v0.2 の調査（作業手順書の手順 5〜7）の結果を §11〜§13、§17、§18 と docs/load-test.md に記録した。v0.2 の機能（Puma を除く）と、SSE の distinct connections mode を実装済み（2026-12-23、未リリース） |
 | 想定読者 | この Gem を実装・レビューする開発者 |
 | 関連文書 | 2_graphql-transport_作業手順書.md、spikes/spike2_subscriptions.rb、spikes/ws/ |
 
@@ -114,11 +114,15 @@ flowchart LR
 | コンポーネント | 役割 |
 |---|---|
 | `WebSocket::App` | Rack アプリ。Origin を検査し、サブプロトコル `graphql-transport-ws` で WebSocket にアップグレードして Session を作る |
-| `Session` | 1 本の接続。プロトコルの状態、操作の表、送信キューと送信用タスク、初期化の期限を持つ |
+| `WebSocket::Connection` | async-websocket の接続に、受信中のメッセージの大きさの上限と、送信の詰まりの検知を加えたもの（§8.4、§9.3） |
+| `Session` | 1 本の接続。プロトコルの状態、操作の表、送信キューと送信用タスク、期限を持つ |
+| `SSE::App` / `SSE::Stream` | SSE のエンドポイントと、1 つの操作の結果を流す応答の本文（§14） |
+| `Execution` | 1 つの操作を実行し、応答の Hash を返す。WebSocket と SSE が共有する |
+| `Shutdown` | サーバーの停止を、開いている接続に知らせる（§12） |
 | `Transport::Subscriptions` | `GraphQL::Subscriptions` のサブクラス。購読をトピックとフィンガープリントごとに持ち、ブローカーとつなぐ |
-| `Broker::Memory` / `Redis` / `Postgres` | プロセス間でイベントを配る |
+| `Broker::Memory` / `Redis` / `PostgreSQL` | プロセス間でイベントを配る |
 | `Hooks` | `on_connect`、`on_operation`、`on_complete`、`on_disconnect`。v0.1 は `on_connect` だけを実装した。残りの 3 つは、戻り値で操作を拒めるかなどの意味が決まっていないため見送り、観測の用途は §12 のイベントで代える |
-| `Sink` | 結果の送り先。`push(message)` だけを持つ。WebSocket の Session と、v0.3 の SSE のストリームが実装する。v0.1 では Session の `push`、`bind_subscription`、`unbind_subscription` を Transport::Subscriptions が直接呼ぶ。共通の型は v0.3 で SSE を作るときに切り出す |
+| `Sink` | 結果の送り先。`deliver(operation_id, payload_json)`、`bind_subscription`、`unbind_subscription` に応えるオブジェクトで、WebSocket の Session と `SSE::Stream` が実装する。型（モジュール）は作らず、`Transport::Subscriptions` のコメントに約束を書いた |
 
 ### 6.1 アプリ側の書き方
 
@@ -184,7 +188,7 @@ sequenceDiagram
   G1->>B: publish(topic, Serialize.dump(post))
   B->>G2: 購読しているプロセスすべてに届く
   G2->>G2: Serialize.load、フィンガープリントごとに execute_update を 1 回
-  G2->>S: deliver(subscription_id, result)
+  G2->>S: deliver(operation_id, JSON)
   S-->>C: next {id, payload}
 ```
 
@@ -193,6 +197,10 @@ sequenceDiagram
 オブジェクトの直列化には `GraphQL::Subscriptions::Serialize` を使う。ActiveRecord のレコードは GlobalID の文字列になり、受け取った各プロセスで読み直される[13]。プロセスが 4 つなら、1 件のイベントで最大 4 回の読み直しが起きる。
 
 フィンガープリントの扱いは graphql-ruby に従う。購読が `broadcast: true` なら、フィンガープリントは「トピックとクエリのフィンガープリント」で、同じクエリの購読者は 1 回の実行結果を共有する。そうでなければ購読ごとに一意な値になり、購読者ごとに実行する（subscriptions/event.rb の `fingerprint`）。購読者が多いトピックでは、`broadcast: true` にできるかを利用者に検討してもらう。README にその旨を書く。graphql-ruby は、`use` に `broadcast: true` を渡したときだけ BroadcastAnalyzer を組み込む（subscriptions.rb の `initialize`）。フィールドに `broadcastable: true` を付けただけでは実行は共有されない（実装時に spec で確認）。
+
+実行結果を共有する購読者には、JSON への変換も 1 回で済ませ、同じ文字列を配る。1,000 人の購読者に約 13 KB の結果を配る試験（交互に 5 回ずつ、30 件の中央値）では、1 件の配信が 64〜236 ms から 22〜111 ms になった。約 2 KB の結果では差が出なかった。トピックごとの購読の表は、イベントをキーにした Hash（`compare_by_identity`）で持つ。配列では 1 件の削除に購読者の数に比例した時間がかかり、5,000 人が抜けるのに合計 654 ms かかっていた（Hash では 0.3 ms）。
+
+ブローカーの `subscribe` は途中でファイバーを切り替えることがあり、その間に購読が終わることがある。そのため、イベントを表に入れてからブローカーを購読する。
 
 ### 7.3 購読を終える
 
@@ -226,14 +234,14 @@ sequenceDiagram
 |---|---|---|---|
 | 4400 | 不正なメッセージ、上限を超えたメッセージ | プロトコル[1] | しない |
 | 4401 | `connection_ack` の前の `subscribe` | プロトコル[1] | しない |
-| 4403 | 認証の失敗、Origin の不一致 | プロトコル（推奨）[1] | する |
+| 4403 | 認証の失敗、`on_revalidate` による権限の取り消し（§9.1） | プロトコル（推奨）[1] | する |
 | 4406 | サブプロトコルが `graphql-transport-ws` でない | graphql-ws ライブラリの定義[2] | しない |
-| 4408（理由 `Pong timeout`） | `pong_timeout` の間に `pong` が来ない（§8.5） | 本 Gem の決定。プロトコルに定義はない | する |
+| 4408（理由 `Pong timeout`） | `pong_timeout` の間に `pong` が来ない、または送信が進まない（§8.5） | 本 Gem の決定。プロトコルに定義はない | する |
 | 4408 | 期限内に `connection_init` が来ない | プロトコル[1] | する |
 | 4409 | 同じ id の操作が実行中 | プロトコル[1] | しない |
 | 4429 | `connection_init` が 2 回以上 | プロトコル[1] | しない |
 | 4500 | サーバー内部のエラー | graphql-ws ライブラリの定義[2] | しない |
-| 1001 | サーバーの停止。v0.1 では送れていない（§12） | WebSocket の標準 | する |
+| 1001 | サーバーの停止（§12） | WebSocket の標準 | する |
 | 1013 | 送信キューがあふれた | WebSocket の標準 | する |
 
 再接続の列は、graphql-ws 6.5.0 のクライアント（dist/client.js の `shouldRetryConnectOrThrow` と `isFatalInternalCloseCode`）を読んで確かめた。再接続しないのは、次の close コードである。
@@ -258,6 +266,12 @@ sequenceDiagram
 
 送信キューの長さが `max_outbox`（既定 1,000 件）を超えたら、1013（Try Again Later）で切断する。受信の遅いクライアントのためにサーバーのメモリが増え続けるのを防ぐためで、graphql-ws のクライアントは 1013 なら再接続する。
 
+v0.1 の `max_outbox` は、読み取りを止めたクライアントには効いていなかった。Falcon 0.57.0 は応答の本文を包むため（`Falcon::Body::RequestFinished`）、WebSocket の書き込みは上限のない `Protocol::HTTP::Body::Writable` のキューに入り、別のファイバーがソケットに流す。書き込みはすぐに終わるので、送信キューは空のまま、Falcon 側のキューが増え続ける。`max_outbox: 50` で 100 KB のイベントを 1,500 件送っても切断されず、RSS は 124 MB まで増えた。いまは、送信用タスクが書き込みのたびに、このキューが空になるのを待つ（`Connection#drain`）。キューには空になったことを知らせる手段がないため、10 ms ごとに調べる。待つのは送信が詰まったときだけである。
+
+残る制約として、相手がまったく読まないまま接続を保つと、Session が終わったあとも Falcon の接続のファイバーがソケットへの書き込みで止まり、TCP の接続が残る。本 Gem からは閉じられない。購読と送信キューは解放される。
+
+圧縮（permessage-deflate）は交渉しない。zlib の状態が接続あたり約 150 KB を占めるうえ、小さな圧縮メッセージが `max_message_bytes` を大きく超えて膨らむためである。
+
 サーバーから切断した直後は、読み取りのループが IOError を受け取ることがある（スパイクで確認）。IOError、EOFError、`Protocol::WebSocket::ClosedError`、`Errno::ECONNRESET`、`Errno::EPIPE` は、いずれも切断として扱い、後処理に進む。送信用タスクでも同じ例外を切断として扱う。
 
 サーバーから閉じるときは、送信キューに残ったメッセージを捨てて close フレームを送り、そのあともクライアントの close フレームが届くまで読み取りを続ける（受け取ったメッセージは処理しない）。3 秒（`Session::CLOSE_TIMEOUT`）待っても届かなければ、ソケットを閉じる。close フレームを送った直後に TCP を閉じると、未読の受信データがあるときにカーネルが RST を送り、クライアントは close フレームを読む前に接続を失って 1006 になる。Rails にマウントした構成の適合テストで、`subscribe` と `connection_init` を続けて送る 4401 の場合に 15 回中 8 回起きた。読み取りを続ける形にしてからは、20 回続けて成功した。
@@ -272,6 +286,8 @@ sequenceDiagram
 
 `keepalive` と `pong_timeout` は v0.1 で実装した（§16 では v0.2 としていた）。`ping` はプロトコルのメッセージで送り、`connection_ack` のあとから始める。graphql-ws のクライアントは `ping` に自動で `pong` を返す。`pong` が来ないときは 4408（理由 `Pong timeout`）で閉じる。graphql-ws のクライアントは 4408 なら再接続するので、応答しないまま残っている接続を作り直させられる。
 
+期限はどれも送信用タスクが見る。次の期限まで送信キューを待ち、時刻が来たものを処理する。期限ごとのタスクをなくしたことで、接続あたりのメモリが約 85 KB 減った（docs/load-test.md）。1 回の書き込みが `keepalive` + `pong_timeout` の間に終わらないときも、4408 で閉じる。その間 `ping` に答えられなかった相手だからである。`on_connect` の実行中は、`connection_init` をすでに受け取っているので、初期化の期限を適用しない。
+
 ## 9. 認証と防御
 
 ### 9.1 接続の認証
@@ -280,7 +296,7 @@ sequenceDiagram
 
 Rails のセッション Cookie で認証したい場合は、`request` から `ActionDispatch::Request` を作り、暗号化された Cookie を読む。この方法は v0.1 の README に例として載せる。
 
-長く続く接続では、接続の後に権限が取り消されることがある。`revalidate_every:`（既定は無効）を設定すると、間隔ごとに `on_revalidate(context)` を呼び、false なら 4403 で切断する。
+長く続く接続では、接続の後に権限が取り消されることがある。`revalidate_every:`（既定は無効）を設定すると、間隔ごとに `on_revalidate(context)` を呼び、false か nil なら 4403 で切断する。`on_revalidate` は別のタスクで呼ぶので、遅くてもほかのメッセージを止めない。前の呼び出しが終わっていなければ、その回は飛ばす。例外が出たら 4500 で切断する。
 
 ### 9.2 Origin の検査
 
@@ -292,7 +308,7 @@ WebSocket のアップグレード要求には、ブラウザが Cookie を付�
 |---|---|---|
 | `max_operations_per_connection` | 100 | 新しい `subscribe` に `error` を返す |
 | `allowed_operations` | `%i[query mutation subscription]` | ほかの種類の操作に `error` を返す（§18） |
-| `max_message_bytes` | 64 KiB | 4400 で切断。async-websocket 0.30.2 はメッセージ全体を受け取ってから返すので、この検査は受信中のメモリを抑えない。フレームの大きさの上限を Rack アダプタから渡す手段がなく、v0.2 で対処を検討する |
+| `max_message_bytes` | 64 KiB | 4400 で切断。フレームの長さを読んだ時点で調べるので、超えたメッセージはメモリに溜めずに読み捨てる。分割されたメッセージは合計で数える |
 | `max_outbox` | 1,000 件 | 1013 で切断（§8.4） |
 | 実行の重さ | スキーマの `max_complexity` と `max_depth` | graphql-ruby がエラーを返す |
 
@@ -321,11 +337,11 @@ end
 |---|---|---|---|
 | Memory | 1 プロセス（開発、テスト） | プロセス内で確実 | Falcon を `--count 1` で動かすときだけ使える |
 | Redis | 複数プロセス、複数ホスト | 最大 1 回 | Pub/Sub の受信には専用の接続を使う。切断中のイベントは失われる |
-| PostgreSQL | Redis を置きたくない構成 | 最大 1 回 | LISTEN / NOTIFY を使う。NOTIFY の payload は既定の設定で 8,000 バイト未満に制限される |
+| PostgreSQL | Redis を置きたくない構成 | 最大 1 回 | LISTEN / NOTIFY を使う。NOTIFY の payload は既定の設定で 8,000 バイト未満に制限される。PgBouncer の transaction pooling の向こうでは LISTEN が使えない |
 
-Redis のブローカーは、受信用の接続をバックグラウンドのタスクで持ち、`SUBSCRIBE` と `UNSUBSCRIBE` をトピックの増減に合わせて送る。接続が切れたら、間隔を延ばしながら再接続し、再接続のあとに購読中のチャンネルをまとめて `SUBSCRIBE` し直す。
+Redis のブローカーは、受信用の接続をバックグラウンドのタスクで持ち、`SUBSCRIBE` と `UNSUBSCRIBE` をトピックの増減に合わせて送る。接続が切れたら、間隔を延ばしながら再接続し、再接続のあとに購読中のチャンネルをまとめて `SUBSCRIBE` し直す。受信のタスクと再接続は、PostgreSQL のブローカーと共有する（`Broker::Remote`）。
 
-PostgreSQL のブローカーは、チャンネル名の長さの制限があるため、チャンネルを 1 つ（`graphql_transport`）にし、トピックは payload の中に入れて各プロセスで振り分ける。payload が上限を超えたら、v0.2 では `PayloadTooLarge` を上げる。大きな payload はテーブルに保存してキーだけを NOTIFY で送る方式も考えられるが、需要を見て検討する。
+PostgreSQL のブローカーは、チャンネル名の長さの制限があるため、チャンネルを 1 つ（`graphql_transport`）にし、トピックは payload の中に入れて各プロセスで振り分ける。payload は `<トピックのバイト数>:<トピック><イベント>` とし、7,999 バイトを超えたら `PayloadTooLarge` を上げる。発行にはブローカー専用の接続を使うので、アプリのトランザクションの中で `trigger` しても、コミットを待たずに届く。フォークした子プロセスは、親の接続を使わずに作り直す。大きな payload はテーブルに保存してキーだけを NOTIFY で送る方式も考えられるが、需要を見て検討する。
 
 ## 11. 並行性
 
@@ -334,9 +350,9 @@ Falcon は、プロセスごとに 1 つのスレッドの中で、要求ごと�
 | タスク | 数 | 役割 |
 |---|---|---|
 | 読み取りのループ | 接続ごとに 1 | メッセージを受け取り、§8.1 の表に従って振り分ける |
-| 送信用タスク | 接続ごとに 1 | 送信キューから取り出して送る |
+| 送信用タスク | 接続ごとに 1 | 送信キューから取り出して送る。初期化の期限、`keepalive`、`revalidate_every` も見る（§8.5） |
 | 操作の子タスク | 操作ごとに 1 | `schema.execute` を呼ぶ |
-| 期限のタスク | 接続ごとに 1〜2 | 初期化の期限、`keepalive` |
+| 停止を待つタスク | エンドポイントごとに 1（接続があるとき） | サーバーの停止を接続に知らせる（§12） |
 | ブローカーの受信タスク | プロセスごとに 1 | イベントを受け取り、`execute_update` を呼ぶ |
 
 Rails の中で Falcon を使うときは、`config.active_support.isolation_level = :fiber` を設定する。2026-12-20 に、Rails 8.1.4.1 と Falcon 0.57.0 でこの設定を入れた構成を確かめた（§13）。設定しない場合に何が起きるかは試していない。ActiveRecord の接続プールは、ファイバーの数に応じて足りなくなることがあるので、README で `pool` の設定に触れる。
@@ -357,7 +373,11 @@ ActiveSupport::Notifications があれば、次のイベントを発行する。
 
 サーバーの停止時には、各 Session に 1001（Going Away）を送ってから閉じる。graphql-ws のクライアントは 1001 なら再接続するので、ローリング再起動の間に購読が別のプロセスへ移る。
 
-2026-12-20 の確認（Falcon 0.57.0、Rails を使う構成と使わない構成の両方）では、SIGTERM のあとにクライアントが受け取った close コードは 1006 だった。Falcon は子プロセスに interrupt を送り、1.0 秒待ってから kill する（ログの `Stopping container... timeout: 1.0`、`Sending kill to 1 running processes...`）。`Session#run` で `Async::Stop` を捕捉して 1001 を送る試作を入れても、その間に WebSocket のタスクへ停止の例外は届かず、1001 は送られなかった。1001 を送るには、停止の始まりを知る別の手段（Falcon のサービスの停止フックや、ワーカーでのシグナルの受け取り）が要る。v0.2 で調べる。graphql-ws のクライアントは 1006 でも再接続するので、購読はほかのプロセスへ移る。
+2026-12-20 の確認（Falcon 0.57.0、Rails を使う構成と使わない構成の両方）では、SIGTERM のあとにクライアントが受け取った close コードは 1006 だった。Falcon は子プロセスに interrupt を送り、1.0 秒待ってから kill した（ログの `Stopping container... timeout: 1.0`、`Sending kill to 1 running processes...`）。`Session#run` で `Async::Stop` を捕捉して 1001 を送る試作を入れても、その間に WebSocket のタスクへ停止の例外は届かず、1001 は送られなかった。
+
+2026-12-23 に原因を調べ、1001 を送れるようにした。interrupt を受けた async のスケジューラは、すべてのタスクに停止を伝える。ただし async-http は、処理中のリクエストを `defer_stop` で最後まで続けさせる。WebSocket の接続は切れるまで 1 つのリクエストなので、その中のタスクには停止が伝わらない。そこで、どのリクエストにも属さないタスク（`Shutdown`）をスケジューラの直下に置き、停止が伝わったら、開いている接続をすべて 1001 で閉じる。このタスクは接続があるときだけ動く。残っていると reactor が終わらないためである。
+
+1,000 本の接続を購読させた状態で SIGTERM を送る試験を 3 回行い、どの回も 1,000 本すべてが 1001 を受け取った。最後の 1 本までの時間は、シグナルから 0.98〜1.47 秒だった（load average 35〜49）。Falcon が kill するまでの 1.0 秒は、`falcon serve --graceful-stop` で延ばせる。SSE の応答は、終端を送らずに切る。graphql-sse のクライアントは、これを接続の失敗とみなして再接続する。
 
 ## 13. Rails との統合
 
@@ -371,9 +391,32 @@ end
 
 2026-12-20 に、Rails 8.1.4.1（`rails new --minimal --skip-action-cable --skip-hotwire`）に `mount` し、`isolation_level = :fiber` を設定して Falcon 0.57.0 で動かした。適合テストの 44 件がすべて成功し、ActiveRecord のレコードを `trigger` したイベントで、GlobalID から読み直した値が購読者に届いた。この確認で、Origin の不一致に返す 403 が 500 になる不具合が見つかった。凍結した応答の配列を返していたため、Rails のミドルウェアが応答を書き換えるときに FrozenError になっていた。要求ごとに新しい応答を作るように直した。Action Cable との併用は試していない。
 
-## 14. GraphQL over SSE（v0.3）
+## 14. GraphQL over SSE
 
-graphql-sse のプロトコル[4]と、参照実装（graphql-sse 2.6.4 の lib/handler.js）の応答に合わせる。
+graphql-sse のプロトコル[4]のうち、distinct connections mode を実装した（2026-12-23）。1 つのリクエストで 1 つの操作を実行し、その応答で結果を流す。graphql-sse のクライアントの既定のモードである。
+
+| 要求 | 応答 |
+|---|---|
+| `POST`（JSON の本文）、`GET`（クエリパラメータ） | 200、`text/event-stream`。`next` で結果を送り、最後に `complete` を送る。検証のエラーも `next` で返す[4] |
+| `GET` でのミューテーション | 200。実行せず、`next` でエラーを返す |
+| `allowed_origins` にない Origin、`on_connect` が false か nil | 403 |
+| `GET` と `POST` 以外 | 405 |
+| `Accept` に `text/event-stream` がない | 406 |
+| `POST` で `Content-Type` が `application/json` でない | 415 |
+| 本文が `max_message_bytes` を超える | 413 |
+| JSON として読めない、`query` の文字列がない | 400 |
+
+別のサイトのページは、CORS の要求にしなければ、この `Accept` と `Content-Type` を送れない。CORS の要求には Origin が付くので、`allowed_origins` で拒める。
+
+`SSE::Stream` は、応答の本文であり、`Transport::Subscriptions` の送り先（`Sink`）でもある。サーバーは、前のイベントをネットワークに渡し終えてから次を読みに来る。WebSocket と違って途中に上限のないキューがないので、`max_outbox` を超えたかどうかは、本文が持つキューの長さだけで分かる。超えたら終端を送らずに切り、graphql-sse のクライアントに再接続させる。
+
+クライアントの切断は、HTTP/2 ではすぐに分かる（ストリームの取り消しから 13 ms で購読を解放した）。HTTP/1.1 では、何かを送るまで分からない。`keepalive` の間イベントがなければコメントを送り、その書き込みの失敗で気づく。`keepalive: 1` では、切断から約 2.1 秒で購読を解放した。
+
+`revalidate_every` と、接続と切断の計測イベントは、SSE にはまだない。
+
+### 14.1 single connection mode（未実装）
+
+single connection mode は実装していない。HTTP/1.1 の接続の数の制限を避けるためのモードで、HTTP/2 では要らないからである。操作の要求とストリームが別のプロセスに届くと、プロセスをまたぐ振り分けも要る。実装するときは、参照実装（graphql-sse 2.6.4 の lib/handler.js）の次の応答に合わせる。
 
 | 要求 | 条件 | 応答 |
 |---|---|---|
@@ -385,18 +428,16 @@ graphql-sse のプロトコル[4]と、参照実装（graphql-sse 2.6.4 の lib/
 | `POST` | `operationId` がない | 400 |
 | `POST` | 同じ `operationId` が実行中 | 409 |
 | `DELETE` | `?operationId=` を指定 | 200。トークンのストリームがなければ 404 |
-| `POST`（トークンなし） | `Accept: text/event-stream` | 200。この接続で 1 つの操作の結果だけを送る（distinct connections mode） |
 
-トークンは `X-GraphQL-Event-Stream-Token` ヘッダーか、`token` クエリパラメータで受け取る。イベントは `next` と `complete` で、single connection mode では `data` に `{ id, payload }` と `{ id }` を入れる。distinct connections mode では、検証のエラーも HTTP 400 にせず `next` イベントで返す[4]。
-
-SSE のストリームは `Sink` を実装し、`Transport::Subscriptions` とブローカーは WebSocket と共有する。
+トークンは `X-GraphQL-Event-Stream-Token` ヘッダーか、`token` クエリパラメータで受け取る。イベントは `next` と `complete` で、`data` に `{ id, payload }` と `{ id }` を入れる。
 
 ## 15. テスト方針
 
 - Session の単体テスト：ソケットの代わりにメモリ上の送受信の組を使い、§8.1 と §8.2 の表の全行を確かめる
-- 適合テスト：スパイクの client.mjs を発展させ、graphql-ws の公式クライアント（6.x に固定）で接続、購読、検証エラー、各 close コードを確かめる。CI で Falcon を起動して動かす
-- 複数プロセスのテスト：Falcon を `--count 2` で起動し、Redis のブローカーで、別のプロセスにある 2 本の接続の両方にイベントが届くことを確かめる
+- 適合テスト：スパイクの client.mjs を発展させ、graphql-ws の公式クライアント（6.x に固定）と graphql-sse の公式クライアントで接続、購読、検証エラー、各 close コードを確かめる。CI で Falcon を起動して動かす
+- 複数プロセスのテスト：Falcon を `--count 2` で起動し、Redis と PostgreSQL のブローカーで、別のプロセスにある 2 本の接続の両方にイベントが届くことを確かめる
 - ブローカーのテスト：Redis と PostgreSQL の接続を途中で切り、再接続のあとに購読が戻ることを確かめる
+- 停止のテスト：接続がある Falcon に SIGTERM を送り、WebSocket が 1001 を受け取り、SSE の応答が切れることを確かめる
 - 実行エンジン：同じ適合テストを、スキーマの `use GraphQL::Execution::Next, as_default: true` でも動かす
 - 負荷試験：1 プロセスで 5,000 本の待機中の接続のメモリ使用量と、100 件の購読に毎秒 10 件のイベントを送ったときの配信の遅延を測る
 
@@ -405,8 +446,8 @@ SSE のストリームは `Sink` を実装し、`Transport::Subscriptions` と�
 | 版 | 内容 | 完了の条件 |
 |---|---|---|
 | v0.1 | graphql-transport-ws の全メッセージと close コード、Memory と Redis のブローカー、`on_connect`、Origin の検査、上限 | 適合テストと複数プロセスのテストが CI で成功する |
-| v0.2 | PostgreSQL のブローカー、`keepalive` と `revalidate_every`、停止時の 1001、計測、Puma での動作の調査結果 | 負荷試験の結果を README に載せる |
-| v0.3 | GraphQL over SSE（2 つのモード） | graphql-sse の公式クライアントで適合テストが成功する |
+| v0.2 | PostgreSQL のブローカー、`keepalive` と `revalidate_every`、停止時の 1001、計測、Puma での動作の調査結果 | 負荷試験の結果を README に載せる。2026-12-23 に、`GraphQL::Transport.stats` を除いて実装した |
+| v0.3 | GraphQL over SSE（distinct connections mode） | graphql-sse の公式クライアントで適合テストが成功する。2026-12-23 に実装した。single connection mode は、要望が出てから検討する（§14.1） |
 | v0.4（任意） | GraphQL over HTTP のエンドポイント | graphql-http の監査が CI で成功する[5][6] |
 
 v0.1 の時点で、CI（`.github/workflows/main.yml`）と公開（`.github/workflows/release.yml`）のワークフローは作ったが、まだ一度も実行していない。v0.1 の完了の条件は、手元での `bundle exec rake conformance` の成功で代えている。release.yml は 2026-12-20 に rubygems/release-gem の README と照らし合わせ、`rubygems/release-gem@v1`、`permissions` の `contents: write` と `id-token: write`、checkout の `persist-credentials: false` に合わせた。RubyGems の Trusted Publishing はまだ設定していない。
