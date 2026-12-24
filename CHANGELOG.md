@@ -11,6 +11,7 @@
 - Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected
 - The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`. `disconnect` has the `reason` when the server cut the response off
 - When Rails reloads code in development, open connections close so that clients subscribe again to the new schema. They stayed open and received no more events
+- `use GraphQL::Transport::Subscriptions, concurrency: 10` builds the results of several subscribers of an event at the same time
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed

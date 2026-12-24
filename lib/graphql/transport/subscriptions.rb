@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "async"
+require "async/barrier"
+require "async/semaphore"
 require "console"
 require "json"
 
@@ -19,9 +22,13 @@ module GraphQL
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
                "Active Job, require \"global_id/railtie\" in config/application.rb"
 
-      def initialize(broker: Broker::Memory.new, **rest)
+      # concurrency is how many subscribers' results of one event run at the same time.
+      def initialize(broker: Broker::Memory.new, concurrency: 1, **rest)
+        raise ArgumentError, "concurrency must be at least 1" unless concurrency.positive?
+
         super(**rest)
         @broker = broker
+        @concurrency = concurrency
         @queries = {} # subscription id => GraphQL::Query
         @events = {} # topic => { fingerprint => { event => true } }, so that removing one takes constant time
         Stats.track(self)
@@ -106,11 +113,28 @@ module GraphQL
         by_fingerprint = @events[topic] or return
         object = GraphQL::Subscriptions::Serialize.load(payload)
         Instrumentation.instrument("deliver", { topic: topic }) do |event|
-          resumed_at = now
-          event[:count] = by_fingerprint.values.sum do |events|
-            resumed_at = let_others_run if now - resumed_at > TIME_SLICE
+          event[:count] = run_updates(by_fingerprint.values) do |events|
             Executor.wrap { deliver_once(events.keys, object) }
           end
+        end
+      end
+
+      # Returns the sum of the block's results when all have run, so that the next event cannot overtake this one.
+      def run_updates(groups, &update)
+        return in_turns(groups, &update).sum unless @concurrency > 1 && Async::Task.current?
+
+        barrier = Async::Barrier.new
+        semaphore = Async::Semaphore.new(@concurrency, parent: barrier)
+        in_turns(groups) { |events| semaphore.async { update.call(events) } }.sum(&:wait)
+      ensure
+        barrier&.stop
+      end
+
+      def in_turns(groups)
+        resumed_at = now
+        groups.map do |events|
+          resumed_at = let_others_run if now - resumed_at > TIME_SLICE
+          yield(events)
         end
       end
 

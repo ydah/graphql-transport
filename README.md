@@ -186,6 +186,8 @@ By default graphql-ruby re-runs a subscription's query once per subscriber for e
 
 For subscriptions that need a result of their own per subscriber, `use GraphQL::Transport::Subscriptions, validate_update: false` skips the validation of a query that was already validated when the client subscribed. It took 17 to 22% of the CPU time of a delivery in our measurement. Do not use it if fields can become invisible to a client that has already subscribed, because updates then no longer check for that.
 
+These results are built one after another, so the time that each waits for the database or another service adds up. `use GraphQL::Transport::Subscriptions, concurrency: 10` builds the results of ten subscribers at the same time. With 100 subscribers and 5 ms of waiting each, the last one got the event after about 0.15 seconds instead of 0.9. Events of a topic still arrive in order. Each result may take a database connection of its own, so choose a number below the size of the pool. It has no effect with `GraphQL::Dataloader`, whose fibers block; use `GraphQL::Dataloader::AsyncDataloader`.
+
 ### Brokers
 
 | Broker | Use | Delivery |

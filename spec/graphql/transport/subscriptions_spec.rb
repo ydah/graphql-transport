@@ -57,6 +57,68 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect(results).to eq([[{ "title" => "a" }, { "title" => "b" }]] * 2)
   end
 
+  describe "concurrency:" do
+    let(:running) { [] }
+    let(:counts) { [] }
+
+    let(:waiting) do
+      running = self.running
+      counts = self.counts
+      Class.new(TestApp::PostUpdated) do
+        graphql_name "WaitingPostUpdated"
+        self.updates = 0
+        define_method(:update) do |id:|
+          counts << running.push(id).size
+          raise "broken" if object["title"] == "bad" && context[:transport][:operation_id] == "2"
+
+          super(id: id).tap { sleep 0.02 }
+        ensure
+          running.pop
+        end
+      end
+    end
+
+    def schema_with(**options)
+      waiting = self.waiting
+      subscription_type = Class.new(GraphQL::Schema::Object) do
+        graphql_name "Subscription"
+        field :post_updated, subscription: waiting
+      end
+      Class.new(GraphQL::Schema) do
+        query TestApp::QueryType
+        subscription subscription_type
+        use GraphQL::Transport::Subscriptions, **options
+      end
+    end
+
+    # The titles that each of 6 clients receives. The update "bad" fails for the second one.
+    def deliver(schema)
+      sockets = Array.new(6) { acknowledged(schema: schema) }
+      sockets.each.with_index(1) { |socket, id| subscribe_post(socket, id.to_s, "1", "post { title }") }
+      settle(*sockets)
+      %w[a bad b].each do |title|
+        schema.subscriptions.trigger(:post_updated, { id: "1" }, { "id" => "1", "title" => title })
+      end
+      sockets.map.with_index(1) do |socket, id|
+        Array.new(id == 2 ? 2 : 3) { socket.receive.dig("payload", "data", "postUpdated", "post", "title") }
+      end
+    end
+
+    it "runs that many updates of an event at once, and keeps the events in order when one fails" do
+      expect(deliver(schema_with(concurrency: 4))).to eq([%w[a bad b], %w[a b], *([%w[a bad b]] * 4)])
+      expect(counts.max).to eq(4)
+    end
+
+    it "runs one by one by default" do
+      deliver(schema_with)
+      expect(counts.max).to eq(1)
+    end
+
+    it "refuses less than 1" do
+      expect { schema_with(concurrency: 0) }.to raise_error(ArgumentError, /at least 1/)
+    end
+  end
+
   it "publishes from a fiber that cannot wait for the one that is publishing" do
     remote = Class.new(GraphQL::Transport::Broker::Remote) do
       def publish(_channel, payload) = exclusively(-> { sleep(0.05) && "shared #{payload}" }) { "own #{payload}" }
