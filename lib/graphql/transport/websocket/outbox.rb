@@ -6,6 +6,7 @@ module GraphQL
       # The only writer of a socket. Messages (JSON strings) from any fiber go through the queue,
       # so frames written by concurrent operations never interleave.
       class Outbox
+        BATCH_BYTES = 16 * 1024 # queued messages go to the network together up to this size
         DISCONNECTED = [::Protocol::WebSocket::ProtocolError, IOError, SystemCallError].freeze
 
         def initialize(socket, max:)
@@ -39,7 +40,7 @@ module GraphQL
           @write_timeout = write_timeout
           until @queue.empty? && @queue.closed?
             message = @queue.pop(timeout: yield) or next
-            write(message)
+            write(message, batch: true)
           end
           @socket.send_close(*@close_frame)
         rescue *DISCONNECTED
@@ -47,16 +48,21 @@ module GraphQL
         end
 
         # Sends the message ahead of the queued ones. Only the block of #run may call this.
-        def write(message)
-          return write_frame(message) unless @write_timeout
+        def write(message, batch: false)
+          return write_frames(message, batch) unless @write_timeout
 
-          Async::Task.current.with_timeout(@write_timeout) { write_frame(message) }
+          Async::Task.current.with_timeout(@write_timeout) { write_frames(message, batch) }
         end
 
         private
 
-        def write_frame(message)
-          @socket.write(message)
+        def write_frames(message, batch)
+          size = 0
+          while message
+            @socket.write(message)
+            size += message.bytesize
+            message = (@queue.pop if batch && size < BATCH_BYTES && !@queue.empty?)
+          end
           @socket.flush
           @socket.drain
         end

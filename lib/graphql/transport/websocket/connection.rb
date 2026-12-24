@@ -10,6 +10,7 @@ module GraphQL
       # compressed message can inflate far beyond max_message_bytes.
       class Connection < Async::WebSocket::Connection
         # Raises the size check to the stream, the only place that sees a payload's length before reading it.
+        # Holds what is written until the flush: a frame comes in two parts, and each would be a write to the network.
         class BoundedStream
           CONTROL_FRAME_BYTES = 125 # the protocol's own limit; frame headers are smaller
           DISCARD_BYTES = 16 * 1024
@@ -19,6 +20,7 @@ module GraphQL
           def initialize(stream)
             @stream = stream
             @limit = 0
+            @pending = String.new(encoding: Encoding::BINARY)
           end
 
           def read(size)
@@ -28,8 +30,17 @@ module GraphQL
             throw :oversized
           end
 
-          def write(data) = @stream.write(data)
-          def flush = @stream.flush
+          def write(data) = @pending << data.b
+
+          def flush
+            unless @pending.empty?
+              data = @pending
+              @pending = String.new(encoding: Encoding::BINARY)
+              @stream.write(data)
+            end
+            @stream.flush
+          end
+
           def close = @stream.close
 
           # Falcon may put a queue without a limit between this stream and the network, which would defeat max_outbox.
@@ -73,6 +84,11 @@ module GraphQL
             throw :oversized if @stream.limit.negative?
           end
           frame
+        end
+
+        # Nobody flushes after a pong or a close frame.
+        def write_frame(frame)
+          super.tap { flush if frame.control? }
         end
 
         # Waits until the network took everything written so far.

@@ -192,9 +192,11 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       subscribe_post(socket, "1", "8.2-1013", "post { id }")
       settle(socket)
       def socket.drain = sleep(0.1)
-      4.times { trigger("8.2-1013", "flood") }
-      expect(socket.receive).to include("type" => "next")
-      expect(socket.receive).to eq("close" => [1013, "Try again later"])
+      10.times { trigger("8.2-1013", "flood") }
+      messages = [socket.receive]
+      messages << socket.receive until messages.last.key?("close")
+      expect(messages.last).to eq("close" => [1013, "Try again later"])
+      expect(messages.size).to be_between(2, 5)
     end
 
     it "cuts a reason that a close frame cannot hold" do
