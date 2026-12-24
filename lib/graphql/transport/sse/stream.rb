@@ -56,6 +56,9 @@ module GraphQL
 
         def deliver(_operation_id, payload) = push("event: next\ndata: #{payload}\n\n")
 
+        # The server sends what it read once this is false, so that events waiting together go out together.
+        def ready? = !@aborted && (closed? || !@events.empty?)
+
         # The comment keeps proxies from timing out, and over HTTP/1 it is what reveals that the client has gone.
         def read
           keepalive_at = now + @config.keepalive if @config.keepalive.positive?

@@ -38,6 +38,20 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
 
   complete = "event: complete\ndata: \n\n"
 
+  it "tells the server to send what it read unless more is waiting" do
+    query = post({ query: "{ ping }" }).last
+    ready = [query.ready?]
+    ready << query.ready? while query.read
+    expect(ready).to eq([true, true, true]) # the result, complete, and the end
+
+    body = post({ query: subscription }).last
+    expect(body.ready?).to be(false)
+    2.times { |i| trigger("t#{i}") }
+    sleep 0.01
+    expect([body.ready?, body.read && body.ready?, body.read && body.ready?]).to eq([true, true, false])
+    body.close
+  end
+
   describe "a query" do
     it "streams the result and then complete" do
       status, headers, body = post({ query: "query Q($s: Float!) { viewer slow(seconds: $s) }", variables: { s: 0 } })

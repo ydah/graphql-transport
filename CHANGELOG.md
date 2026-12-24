@@ -14,7 +14,7 @@
 ### Changed
 
 - WebSocket compression (permessage-deflate) is no longer negotiated. With the timers now in one task, an idle connection takes about 200 KB instead of 440 KB
-- A WebSocket message takes one write to the network instead of two, and messages that wait together go out together, up to 16 KB
+- A WebSocket message takes one write to the network instead of two, and messages that wait together go out together, up to 16 KB. An SSE response sends the events that wait together, and the end of the response, in one write
 - The result of a broadcast subscription is serialized once for all its subscribers
 - Removing a subscription no longer takes time proportional to the subscribers of its topic
 - A request whose `extensions` is not an object is invalid
