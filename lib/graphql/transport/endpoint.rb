@@ -25,13 +25,13 @@ module GraphQL
       # The rest is for the endpoints that take the operation in a request of its own.
 
       # A page of another site cannot send this Content-Type without a CORS request, which carries an Origin.
-      def refuse(request, methods: %w[GET POST])
+      def refuse(request, methods: %w[GET POST], types: %w[application/json])
         if !origin_allowed?(request.get_header("HTTP_ORIGIN"))
           text_response(403, "Forbidden")
         elsif !methods.include?(request.request_method)
           text_response(405, "Method not allowed", "allow" => methods.join(", "))
-        elsif request.post? && request.media_type != "application/json"
-          text_response(415, "Content-Type must be application/json")
+        elsif request.post? && !types.include?(request.media_type)
+          text_response(415, "Content-Type must be #{types.join(" or ")}")
         end
       end
 

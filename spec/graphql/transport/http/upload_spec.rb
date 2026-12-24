@@ -1,0 +1,123 @@
+# frozen_string_literal: true
+
+require "digest"
+require "stringio"
+
+RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
+  files_input = Class.new(GraphQL::Schema::InputObject) do
+    graphql_name "FilesInput"
+    argument :files, [GraphQL::Transport::HTTP::UploadType, { null: true }]
+  end
+  mutation = Class.new(GraphQL::Schema::Object) do
+    graphql_name "Mutation"
+    field :add, [String], null: false, resolve_legacy_instance_method: true do
+      argument :file, GraphQL::Transport::HTTP::UploadType, required: false
+      argument :input, files_input, required: false
+    end
+
+    def add(file: nil, input: { files: [] })
+      [file, *input[:files]].compact.map do |upload|
+        context[:seen]&.push(upload)
+        "#{upload.filename} #{upload.content_type} #{upload.io.read}"
+      end
+    end
+  end
+  query = Class.new(GraphQL::Schema::Object) do
+    graphql_name "Query"
+    field :ping, String
+  end
+  schema = Class.new(GraphQL::Schema) do
+    query(query)
+    mutation(mutation)
+  end
+
+  document = "mutation($file: Upload, $input: FilesInput) { add(file: $file, input: $input) }"
+  preflight = { "HTTP_GRAPHQL_REQUIRE_PREFLIGHT" => "1" }
+  let(:seen) { [] }
+
+  define_method(:app) do |**options|
+    context = { seen: seen }
+    GraphQL::Transport::HTTP::App.new(schema: schema, allowed_origins: ["https://app.example"],
+                                      on_connect: ->(_, _) { context }, max_upload_bytes: 10_000, **options)
+  end
+
+  def part(name, content, filename: nil, type: nil)
+    disposition = "Content-Disposition: form-data; name=\"#{name}\"#{"; filename=\"#{filename}\"" if filename}\r\n"
+    "--X\r\n#{disposition}#{"Content-Type: #{type}\r\n" if type}\r\n#{content}\r\n"
+  end
+
+  def request(app, *parts, headers: {})
+    env = Rack::MockRequest.env_for("/", method: "POST", input: "#{parts.join}--X--\r\n",
+                                         "CONTENT_TYPE" => "multipart/form-data; boundary=X", **headers)
+    status, _, body = app.call(env)
+    [status, body.join]
+  end
+
+  define_method(:operations) do |variables|
+    part("operations", JSON.generate({ query: document, variables: variables }))
+  end
+
+  def map(value) = part("map", JSON.generate(value))
+
+  it "puts the files in place of the nulls that the map names, and deletes them afterwards" do
+    places = { "0" => ["variables.file", "variables.input.files.2"], "1" => ["variables.input.files.0"] }
+    status, body = request(app, operations({ file: nil, input: { files: [nil, nil, nil] } }), map(places),
+                           part("0", "", filename: "é.txt", type: "text/plain"),
+                           part("1", "two", filename: "b", type: "image/png"), headers: preflight)
+    expect([status, JSON.parse(body)])
+      .to eq([200, { "data" => { "add" => ["é.txt text/plain ", "b image/png two", "é.txt text/plain "] } }])
+    expect(seen.first.to_h.keys).to eq(%i[io filename content_type])
+    expect(seen.map { |upload| upload.io.path }).to all(be_nil)
+  end
+
+  it "refuses what another site's page can send without a CORS request" do
+    parts = [operations({ file: nil }), map({ "0" => ["variables.file"] }), part("0", "x", filename: "a")]
+    expect(request(app(allowed_origins: :any), *parts)).to match([400, /needs the header GraphQL-Require-Preflight/])
+    expect(request(app, *parts, headers: { "HTTP_ORIGIN" => "https://evil.example", **preflight }).first).to eq(403)
+    expect(request(app, *parts, headers: { "HTTP_APOLLO_REQUIRE_PREFLIGHT" => "true" }).first).to eq(200)
+    expect(request(app(max_upload_bytes: nil), *parts, headers: preflight).first).to eq(415)
+  end
+
+  it "does not read the files of a client that on_connect rejects" do
+    input = StringIO.new("x" * 100)
+    env = Rack::MockRequest.env_for("/", method: "POST", input: input, **preflight,
+                                         "CONTENT_TYPE" => "multipart/form-data; boundary=X")
+    expect(app(on_connect: ->(_, _) {}).call(env).first).to eq(403)
+    expect(input.pos).to eq(0)
+  end
+
+  it "limits the request by what it reads, and the GraphQL request in it on its own" do
+    parts = [operations({ file: nil }), map({ "0" => ["variables.file"] }), part("0", "x" * 10_000, filename: "a")]
+    expect(request(app, *parts, headers: preflight).first).to eq(413)
+    expect(request(app, *parts, headers: { "CONTENT_LENGTH" => nil, **preflight }).first).to eq(413)
+    expect(request(app(max_upload_bytes: 20_000), *parts, headers: { "CONTENT_LENGTH" => nil, **preflight }).first)
+      .to eq(200)
+    expect(request(app(max_message_bytes: 50), *parts, headers: preflight).first).to eq(413)
+  end
+
+  it "answers a malformed request with 400" do
+    file = part("0", "x", filename: "a")
+    ok = operations({ file: nil, input: { files: [nil] } })
+    requests = [
+      [], [ok], [ok, part("map", "{"), file], [ok, map([]), file], [ok, map({ "0" => "variables.file" }), file],
+      [part("operations", "[]"), map({}), file], [part("operations", "\xFF"), map({}), file],
+      [ok, map({ "0" => ["variables.file"] })], [ok, map({ "0" => ["variables.file"] }), part("0", "text")],
+      *["", ".", "query", "variables", "variables.nope", "variables.file.x", "variables.input.files.1",
+        "variables.input.files.-1", "variables.input.files.x", "variables.input", "variables.input.files.0.0"]
+        .map { |path| [ok, map({ "0" => [path] }), file] },
+      [ok, map({ "0" => %w[variables.file variables.file] }), file]
+    ]
+    requests.each do |parts|
+      status, body = request(app, *parts,
+                             headers: { "HTTP_ACCEPT" => "application/graphql-response+json", **preflight })
+      expect([status, body]).to match([400, /Invalid GraphQL request/]), parts.join.inspect
+    end
+  end
+
+  it "does not take anything else for a file" do
+    env = Rack::MockRequest.env_for("/", method: "POST", "CONTENT_TYPE" => "application/json",
+                                         input: JSON.generate({ query: document, variables: { file: "/etc/passwd" } }))
+    expect(app.call(env).last.join).to include("Upload must be a file of a multipart request")
+    expect(seen).to be_empty
+  end
+end

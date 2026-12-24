@@ -129,9 +129,28 @@ GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
 )
 ```
 
-It passes every audit of the [graphql-http](https://github.com/graphql/graphql-http) package. A `POST` takes a JSON body. A `GET` takes `query`, `operationName` and `variables` parameters, and a mutation in a `GET` gets 405. A client whose `Accept` names `application/graphql-response+json` gets status 400 when the operation did not run, for example because of a validation error; any other client gets `application/json` and status 200. Batched operations and file uploads are not supported.
+It passes every audit of the [graphql-http](https://github.com/graphql/graphql-http) package. A `POST` takes a JSON body. A `GET` takes `query`, `operationName` and `variables` parameters, and a mutation in a `GET` gets 405. A client whose `Accept` names `application/graphql-response+json` gets status 400 when the operation did not run, for example because of a validation error; any other client gets `application/json` and status 200. Batched operations are not supported.
 
-The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes:` (a larger body gets 413) and `allowed_operations:` (default `%i[query mutation]`; it cannot include `:subscription`). As with SSE, the endpoint does not send CORS headers. This endpoint alone does not need Falcon.
+The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes:` (a larger body gets 413), `max_upload_bytes:` (see below) and `allowed_operations:` (default `%i[query mutation]`; it cannot include `:subscription`). As with SSE, the endpoint does not send CORS headers. This endpoint alone does not need Falcon.
+
+#### File uploads
+
+Set `max_upload_bytes:`, the largest request with files, to accept the [GraphQL multipart request specification](https://github.com/jaydenseric/graphql-multipart-request-spec). It is `nil` by default, which refuses such requests with 415. Give the arguments the type `GraphQL::Transport::HTTP::UploadType`, a scalar named `Upload`:
+
+```ruby
+field :add_avatar, UserType, null: false do
+  argument :image, GraphQL::Transport::HTTP::UploadType
+end
+
+def add_avatar(image:) # has io, filename and content_type, which the client chose
+  current_user.avatar.attach(image.to_h) # Active Storage
+  current_user
+end
+```
+
+The file is deleted when the operation ends, so copy it if a job reads it later. `on_connect` runs before the files are read. `max_message_bytes` limits the request without its files.
+
+Browsers let any site send a form to yours without a CORS request, so a request with files needs a header that a form cannot have: `GraphQL-Require-Preflight` or Apollo's `Apollo-Require-Preflight`, with any value.
 
 ### Share executions with `broadcast: true`
 
