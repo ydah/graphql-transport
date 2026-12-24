@@ -72,7 +72,7 @@ module GraphQL
 
         def execute(operation, payload, allowed)
           context = operation.context.merge(transport: { session: operation, operation_id: operation.id })
-          Execution.run(@config.schema, payload, context: context, allowed: allowed)
+          Execution.run(@config, payload, context: context, allowed: allowed)
         end
 
         def respond(operation, response)

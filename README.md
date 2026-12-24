@@ -152,6 +152,23 @@ The file is deleted when the operation ends, so copy it if a job reads it later.
 
 Browsers let any site send a form to yours without a CORS request, so a request with files needs a header that a form cannot have: `GraphQL-Require-Preflight` or Apollo's `Apollo-Require-Preflight`, with any value.
 
+### Persisted documents
+
+The three endpoints can run operations that the client names instead of sending. Pass `persisted_documents:` a Hash of documents by id, or a lambda that takes the id and returns the document or `nil`:
+
+```ruby
+GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
+  schema: AppSchema,
+  allowed_origins: ["https://app.example.com"],
+  persisted_documents: JSON.parse(File.read("config/persisted.json")), # { "<SHA-256>" => "query ..." }
+  persisted_documents_only: Rails.env.production?,
+)
+```
+
+The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persistedQuery.sha256Hash`, as Apollo's clients send it. The prefix `sha256:` is removed before the lookup. A client that sends no `query` with an unknown id gets the error `PersistedQueryNotFound`. The endpoints do not register documents that a client sends, as automatic persisted queries would.
+
+With `persisted_documents_only: true` nothing else runs, so nobody can send a query that your own clients do not use. A client that sends a whole document may continue to do so if the SHA-256 of its text is a known id. [graphql_rbs](https://github.com/ydah/graphql_rbs) writes such a file with `persisted_documents` in its config.
+
 ### Share executions with `broadcast: true`
 
 By default graphql-ruby re-runs a subscription's query once per subscriber for every event, so each subscriber gets a result built with its own context. When subscribers of a topic can share one result, pass `broadcast: true` to `use GraphQL::Transport::Subscriptions` and mark the subscription field and every field its queries select as `broadcastable: true` (or set `default_broadcastable: true`). Subscribers whose queries are identical then share one execution per event. See [graphql-ruby's broadcast guide](https://graphql-ruby.org/subscriptions/broadcast.html).

@@ -39,7 +39,7 @@ module GraphQL
 
         def run(payload, allowed:)
           context = @context.merge(transport: { session: self, operation_id: nil })
-          response = Execution.run(@config.schema, payload, context: context, allowed: allowed)
+          response = Execution.run(@config, payload, context: context, allowed: allowed)
           deliver(nil, JSON.generate(response)) unless @subscription_id && response == { "data" => {} }
           complete unless @subscription_id
         end

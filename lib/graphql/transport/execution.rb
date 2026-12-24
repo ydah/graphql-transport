@@ -8,19 +8,32 @@ module GraphQL
 
       # Whether a client's parsed JSON has the shape of a GraphQL request.
       def self.request?(payload)
-        payload.is_a?(Hash) && text?(payload["query"]) &&
+        payload.is_a?(Hash) && query?(payload) &&
           %w[variables extensions].all? { |key| payload[key].nil? || payload[key].is_a?(Hash) } &&
           (payload["operationName"].nil? || text?(payload["operationName"]))
       end
+
+      def self.query?(payload)
+        text?(payload["query"]) || (payload["query"].nil? && !PersistedDocuments.id(payload).nil?)
+      end
+      private_class_method :query?
 
       # Some json versions parse "\udc00" into a string that is not valid UTF-8, which nothing can generate JSON from.
       def self.text?(value) = value.is_a?(String) && value.valid_encoding?
 
       # Returns the response Hash. Without "data" the operation did not run.
-      def self.run(schema, payload, context:, allowed: OPERATION_TYPES)
-        type = disallowed_type(schema, payload, allowed)
-        return not_allowed(type) if type
+      # Yields the type of an operation that is not allowed, for an answer other than an error.
+      def self.run(config, payload, context:, allowed:)
+        payload, error = PersistedDocuments.load(config, payload)
+        return { "errors" => [error] } if error
 
+        type = disallowed_type(config.schema, payload, allowed)
+        return (yield type if block_given?) || not_allowed(type) if type
+
+        execute(config.schema, payload, context)
+      end
+
+      def self.execute(schema, payload, context)
         Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
           result = Executor.wrap do
             schema.execute(payload["query"], variables: payload["variables"],
@@ -30,6 +43,7 @@ module GraphQL
           result.to_h
         end
       end
+      private_class_method :execute
 
       def self.not_allowed(type) = { "errors" => [{ "message" => "#{type} operations are not allowed" }] }
 

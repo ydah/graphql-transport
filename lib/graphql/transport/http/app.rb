@@ -14,9 +14,11 @@ module GraphQL
       PREFLIGHT_HEADERS = %w[HTTP_GRAPHQL_REQUIRE_PREFLIGHT HTTP_APOLLO_REQUIRE_PREFLIGHT].freeze
 
       Config = Data.define(:schema, :allowed_origins, :on_connect, :max_message_bytes, :max_upload_bytes,
-                           :allowed_operations) do
+                           :allowed_operations, :persisted_documents, :persisted_documents_only) do
         def initialize(schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} },
-                       max_message_bytes: 64 * 1024, max_upload_bytes: nil, allowed_operations: %i[query mutation])
+                       max_message_bytes: 64 * 1024, max_upload_bytes: nil, allowed_operations: %i[query mutation],
+                       persisted_documents: nil, persisted_documents_only: false)
+          PersistedDocuments.verify!(persisted_documents, persisted_documents_only)
           raise ArgumentError, "subscriptions need a WebSocket or SSE" if allowed_operations.include?(:subscription)
 
           super
@@ -93,14 +95,11 @@ module GraphQL
         end
 
         def execute(request, type, payload, context)
-          operation = Execution.disallowed_type(@config.schema, payload, allowed_operations(request))
-          if operation == "mutation" && request.get?
+          result = Execution.run(@config, payload, context: context, allowed: allowed_operations(request)) do |refused|
+            next unless refused == "mutation" && request.get?
+
             return respond(type, 405, error("A mutation needs a POST request"), "allow" => "POST")
           end
-
-          result = if operation then Execution.not_allowed(operation)
-                   else Execution.run(@config.schema, payload, context: context)
-                   end
           respond(type, type == RESPONSE_TYPE && !result.key?("data") ? 400 : 200, result)
         end
 

@@ -60,8 +60,8 @@ module GraphQL
       def parse(request, body)
         return (JSON.parse(body) if body.valid_encoding?) if request.post?
 
-        query, operation_name, variables = request.GET.values_at("query", "operationName", "variables")
-        { "query" => query, "operationName" => operation_name, "variables" => variables && JSON.parse(variables) }
+        payload = request.GET.slice("query", "operationName", "documentId")
+        payload.merge(request.GET.slice("variables", "extensions").transform_values { |json| JSON.parse(json) })
       rescue JSON::ParserError, TypeError, *INVALID_QUERY
         nil
       end

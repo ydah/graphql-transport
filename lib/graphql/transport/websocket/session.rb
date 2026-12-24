@@ -168,7 +168,7 @@ module GraphQL
 
         def execute(operation, payload)
           context = @context.merge(transport: { session: operation, operation_id: operation.id })
-          response = Execution.run(@config.schema, payload, context: context, allowed: @config.allowed_operations)
+          response = Execution.run(@config, payload, context: context, allowed: @config.allowed_operations)
           respond(operation, response) if running?(operation)
         rescue StandardError => e
           fail_with(e)
