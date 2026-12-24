@@ -77,9 +77,10 @@ module GraphQL
         # on_connect runs before the files are read, so that only clients it accepts can send large requests.
         def upload(request, type)
           context = @config.on_connect.call(nil, request) or return text_response(403, "Forbidden")
+          files = []
           begin
-            payload = Multipart.parse(request, max_upload_bytes: @config.max_upload_bytes,
-                                               max_message_bytes: @config.max_message_bytes)
+            payload = Multipart.parse(request, files, max_upload_bytes: @config.max_upload_bytes,
+                                                      max_message_bytes: @config.max_message_bytes)
           rescue Multipart::TooLarge
             return text_response(413, "Request exceeds #{@config.max_upload_bytes} bytes, " \
                                       "or #{@config.max_message_bytes} without its files")
@@ -88,7 +89,7 @@ module GraphQL
 
           execute(request, type, payload, context)
         ensure
-          Multipart.delete_files(request)
+          files&.each(&:close!)
         end
 
         def execute(request, type, payload, context)

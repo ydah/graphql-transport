@@ -114,6 +114,23 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
     end
   end
 
+  it "answers what Rack fails on with 400, and deletes the files it had read" do
+    created = []
+    factory = ->(_name, _type) { Tempfile.new("upload").tap { |file| created << file } }
+    file = part("0", "x", filename: "a", type: "text/plain")
+    [part("1", "x", type: ""), part("1", "x", type: "text/plain; charset=utf-16"), "--X\r\ncut off"].each do |broken|
+      headers = { "rack.multipart.tempfile_factory" => factory, **preflight }
+      expect(request(app, operations({ file: nil }), file, broken, headers: headers).first).to eq(400), broken
+    end
+    expect(created.size).to eq(3)
+    expect(created.map(&:path)).to all(be_nil)
+  end
+
+  it "passes on that the disk is full" do
+    headers = { "rack.multipart.tempfile_factory" => ->(*) { raise Errno::ENOSPC }, **preflight }
+    expect { request(app, part("0", "x", filename: "a"), headers: headers) }.to raise_error(Errno::ENOSPC)
+  end
+
   it "does not take anything else for a file" do
     env = Rack::MockRequest.env_for("/", method: "POST", "CONTENT_TYPE" => "application/json",
                                          input: JSON.generate({ query: document, variables: { file: "/etc/passwd" } }))

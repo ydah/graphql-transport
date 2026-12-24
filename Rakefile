@@ -61,7 +61,7 @@ task :conformance do
   end
 end
 
-desc "Subscribe, end, trigger and disconnect in random orders (SEEDS=1..100)"
+desc "Subscribe, end, trigger and disconnect in random orders, and send damaged uploads (SEEDS=1..100)"
 task :random do
   ruby "-W0", "-Ilib", "test/random/run.rb"
 end

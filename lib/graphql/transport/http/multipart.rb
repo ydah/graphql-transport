@@ -28,10 +28,6 @@ module GraphQL
 
         class Invalid < StandardError
         end
-        # Older versions of Rack have no BadRequest.
-        INVALID = [Invalid, EOFError, JSON::ParserError, *Endpoint::INVALID_QUERY,
-                   Rack::Multipart::MultipartPartLimitError,
-                   (Rack::BadRequest if defined?(Rack::BadRequest))].compact.freeze
 
         # Counts what is read, because a request need not tell its length.
         class LimitedInput
@@ -50,11 +46,12 @@ module GraphQL
         end
 
         # Returns the GraphQL request with an Upload in every place that the map names, or nil when it is malformed.
-        def self.parse(request, max_upload_bytes:, max_message_bytes:)
+        # Adds every file it creates to files.
+        def self.parse(request, files, max_upload_bytes:, max_message_bytes:)
           raise TooLarge if request.content_length.to_i > max_upload_bytes
 
           request.set_header("rack.input", LimitedInput.new(request.body, max_upload_bytes))
-          form = request.POST
+          form = read_form(request, files)
           operations, map = json(form.values_at("operations", "map"), max_message_bytes)
           map.each do |name, paths|
             raise Invalid unless paths.is_a?(Array) && paths.all?(String)
@@ -62,13 +59,26 @@ module GraphQL
             paths.each { |path| place(operations, path, upload(form[name])) }
           end
           operations
-        rescue *INVALID
+        rescue Invalid, JSON::ParserError
           nil
         end
 
-        def self.delete_files(request)
-          request.get_header("rack.tempfiles")&.each(&:close!)
+        # Rack forgets the files of a form that it fails to read, and fails with all kinds of errors: a Content-Type
+        # without a value is a NoMethodError.
+        def self.read_form(request, files)
+          key = "rack.multipart.tempfile_factory"
+          create = request.get_header(key) || Rack::Multipart::Parser::TEMPFILE_FACTORY
+          request.set_header(key, ->(*args) { create.call(*args).tap { |file| files << file } })
+          request.POST
+        rescue TooLarge
+          raise
+        rescue StandardError => e
+          # The limit of parts is a SystemCallError too, but not one of the system.
+          raise if e.is_a?(SystemCallError) && !e.is_a?(Rack::Multipart::MultipartPartLimitError)
+
+          raise Invalid
         end
+        private_class_method :read_form
 
         def self.json(texts, max_bytes)
           raise Invalid unless texts.all? { |text| Execution.text?(text) }
@@ -82,9 +92,11 @@ module GraphQL
         def self.upload(part)
           raise Invalid unless part.is_a?(Hash) && part[:tempfile]
 
-          # Rack leaves the name in binary.
-          filename = part[:filename].dup.force_encoding(Encoding::UTF_8).scrub
-          Upload.new(io: part[:tempfile], filename: filename, content_type: part[:type])
+          # Rack leaves them in binary.
+          filename, type = part.values_at(:filename, :type).map do |text|
+            String.new(text, encoding: "UTF-8").scrub if text
+          end
+          Upload.new(io: part[:tempfile], filename: filename, content_type: type)
         end
         private_class_method :upload
 
