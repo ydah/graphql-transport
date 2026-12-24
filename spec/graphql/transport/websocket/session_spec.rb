@@ -382,4 +382,19 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive).to eq("type" => "ping")
     end
   end
+
+  # The network reset it, for example because the client's process died with messages unread.
+  %i[read write].each do |operation|
+    it "ends quietly when a #{operation} finds the connection reset" do
+      socket = acknowledged
+      subscribe_post(socket, "1", "1")
+      settle(socket)
+      socket.define_singleton_method(operation) { |*| raise Protocol::HTTP::RemoteError, "Remote connection closed" }
+      trigger("1", "a")
+      socket.send_json(type: "ping")
+      socket.disconnect if operation == :write
+      expect { sessions.first.last.wait }.not_to raise_error
+      expect(TestApp::Schema.subscriptions.topic_count).to eq(0)
+    end
+  end
 end

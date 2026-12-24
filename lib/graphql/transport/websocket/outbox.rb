@@ -7,7 +7,7 @@ module GraphQL
       # so frames written by concurrent operations never interleave.
       class Outbox
         BATCH_BYTES = 16 * 1024 # queued messages go to the network together up to this size
-        DISCONNECTED = [::Protocol::WebSocket::ProtocolError, IOError, SystemCallError].freeze
+        DISCONNECTED = [::Protocol::WebSocket::ProtocolError, ::Protocol::HTTP::Error, IOError, SystemCallError].freeze
 
         def initialize(socket, max:)
           @socket = socket

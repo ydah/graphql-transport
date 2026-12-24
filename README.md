@@ -165,7 +165,7 @@ GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
 )
 ```
 
-The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persistedQuery.sha256Hash`, as Apollo's clients send it. The prefix `sha256:` is removed before the lookup. A client that sends no `query` with an unknown id gets the error `PersistedQueryNotFound`. The endpoints do not register documents that a client sends, as automatic persisted queries would.
+The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persistedQuery.sha256Hash`, as Apollo's clients send it. The prefix `sha256:` is removed before the lookup. A client that sends no `query` with an unknown id gets the error `PersistedQueryNotFound`. With `graphql-ws`, whose client insists on a `query`, send `{ query: "", documentId }`. Apollo Client's `PersistedQueryLink` works with the HTTP endpoint as it is. The endpoints do not register documents that a client sends, as automatic persisted queries would.
 
 With `persisted_documents_only: true` nothing else runs, so nobody can send a query that your own clients do not use. A client that sends a whole document may continue to do so if the SHA-256 of its text is a known id. [graphql_rbs](https://github.com/ydah/graphql_rbs) writes such a file with `persisted_documents` in its config.
 
