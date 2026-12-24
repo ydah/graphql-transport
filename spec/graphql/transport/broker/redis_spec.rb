@@ -88,6 +88,29 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     broker&.close
   end
 
+  it "keeps an idle connection that answers, and replaces one that does not" do
+    stub_const("GraphQL::Transport::Broker::Remote::HEARTBEAT", 0.2)
+    stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 0.5)
+    proxy = SilentProxy.new(URI(url).host, URI(url).port || 6379)
+    reconnects = 0
+    broker = described_class.new(url: URI(url).tap { |uri| uri.port = proxy.port }.to_s)
+    ActiveSupport::Notifications.subscribed(->(*) { reconnects += 1 }, "broker.graphql_transport") do
+      broker.subscribe(channel) { |payload| received << payload }
+      wait_until { subscribers == 1 }
+      sleep 0.7
+      publisher.publish(channel, "after a while")
+      expect(received.pop(timeout: 2)).to eq("after a while")
+      expect(reconnects).to eq(0)
+
+      proxy.silence
+      wait_until { reconnects == 1 }
+      wait_until { publisher.publish(channel, "after reconnect") && !received.empty? }
+    end
+  ensure
+    broker&.close
+    proxy&.close
+  end
+
   it "publishes broker.graphql_transport when it reconnects" do
     events = []
     callback = ->(_name, _start, _finish, _id, payload) { events << payload }

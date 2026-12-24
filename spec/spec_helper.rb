@@ -6,6 +6,7 @@ require "graphql/transport"
 require_relative "../test/conformance/server/schema"
 require_relative "support/fake_socket"
 require_relative "support/session_helpers"
+require_relative "support/silent_proxy"
 
 # Specs provoke errors and dropped connections on purpose; set CONSOLE_LEVEL=debug to see the logs.
 Console.logger.level = :fatal unless ENV.key?("CONSOLE_LEVEL")

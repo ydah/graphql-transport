@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- A broker whose connection died without a sign, as when the server's host disappears, received no more events. It now asks the server after 15 seconds without an event, and reconnects when no answer comes
 - A WebSocket client whose connection was reset, for example because its process died, logged a warning with a backtrace. So did one that the server dropped because it did not answer
 - Stopping the server's task while it closed a stream of the SSE single connection mode could leave subscriptions in memory
 - A subscription still executing when its client disconnected could stay in memory for good, if the client had others and the broker took time to unsubscribe from them

@@ -61,6 +61,49 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
     expect(received.pop(timeout: 2)).to eq("after reconnect")
   end
 
+  describe "when the server stops answering" do
+    let(:proxy) { SilentProxy.new(URI(url).host || "localhost", URI(url).port || 5432) }
+    let(:through_proxy) { { url: url, host: "127.0.0.1", port: proxy.port, application_name: application_name } }
+
+    before do
+      stub_const("GraphQL::Transport::Broker::Remote::HEARTBEAT", 0.2)
+      stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 0.5)
+    end
+
+    after { proxy.close }
+
+    it "keeps an idle connection that answers, and replaces one that does not" do
+      broker = described_class.new(**through_proxy)
+      broker.subscribe(channel) { |payload| received << payload }
+      wait_until { listeners.any? }
+      connected = listeners
+      sleep 0.7
+      publisher.publish(channel, "after a while")
+      expect(received.pop(timeout: 2)).to eq("after a while")
+      expect(listeners).to eq(connected)
+
+      proxy.silence
+      wait_until { (listeners - connected).any? }
+      publisher.publish(channel, "after reconnect")
+      expect(received.pop(timeout: 2)).to eq("after reconnect")
+    ensure
+      broker&.close
+    end
+
+    it "raises when it cannot publish, and publishes the next event" do
+      listen
+      broker = described_class.new(**through_proxy, application_name: "#{application_name}-proxy")
+      broker.publish(channel, "before")
+      proxy.silence
+      expect { Async::Task.current.with_timeout(5) { broker.publish(channel, "lost") } }
+        .to raise_error(PG::ConnectionBad, /no answer/)
+      broker.publish(channel, "after")
+      expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(%w[before after])
+    ensure
+      broker&.close
+    end
+  end
+
   it "publishes again after the publisher's connection dropped" do
     listen
     publisher.publish(channel, "before")

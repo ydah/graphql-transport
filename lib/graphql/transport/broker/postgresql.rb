@@ -17,6 +17,7 @@ module GraphQL
         # Takes a connection URL, the options of PG.connect, or both.
         def initialize(url: nil, **options)
           super()
+          options = { connect_timeout: TIMEOUT, **options } unless url.to_s.include?("connect_timeout=")
           @arguments = [*url, { client_encoding: "UTF8", **options }]
           @publisher = @subscriber = nil
         end
@@ -46,8 +47,10 @@ module GraphQL
 
         def connect
           @subscriber = PG.connect(*@arguments)
-          @subscriber.exec("LISTEN #{CHANNEL}")
+          listen_to_channel
         end
+
+        def listen_to_channel = query(@subscriber, "LISTEN #{CHANNEL}")
 
         def disconnect
           @subscriber&.close
@@ -56,7 +59,7 @@ module GraphQL
 
         def receive
           message = nil
-          @subscriber.wait_for_notify { |_channel, _pid, extra| message = extra }
+          @subscriber.wait_for_notify(HEARTBEAT) { |_channel, _pid, extra| message = extra } || listen_to_channel
           size, rest = message.to_s.split(":", 2)
           return unless rest # someone else's NOTIFY on this channel
 
@@ -68,14 +71,20 @@ module GraphQL
           discard_publisher if @publisher && @publisher_pid != Process.pid
           @publisher_pid = Process.pid
           @publisher ||= PG.connect(*@arguments)
-          send_notify(@publisher, message)
-        rescue PG::ConnectionBad, PG::UnableToSend
-          close_publisher
-          raise
+          sent = send_notify(@publisher, message)
+        ensure
+          close_publisher unless sent
         end
 
         def send_notify(connection, message)
-          connection.exec_params("SELECT pg_notify($1, $2)", [CHANNEL, message])
+          query(connection, "SELECT pg_notify($1, $2)", [CHANNEL, message])
+        end
+
+        # Like exec_params, which would wait for an answer without a limit.
+        def query(connection, sql, parameters = [])
+          connection.send_query_params(sql, parameters)
+          connection.block(TIMEOUT) or raise PG::ConnectionBad, "no answer within #{TIMEOUT} seconds"
+          connection.get_last_result
         end
 
         # After a fork the socket still belongs to the parent, and finishing the connection would end the parent's.

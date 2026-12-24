@@ -63,8 +63,14 @@ module GraphQL
         end
 
         def receive
-          type, channel, payload = @pubsub.next_event
+          type, channel, payload = @pubsub.next_event(HEARTBEAT) || ping
           [channel, payload] if type == "message"
+        end
+
+        # Returns the next event, which is the answer unless a message came first.
+        def ping
+          send_command("PING")
+          @pubsub.next_event(TIMEOUT) or raise RedisClient::ReadTimeoutError, "no answer to PING"
         end
       end
     end
