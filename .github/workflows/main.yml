@@ -47,6 +47,8 @@ jobs:
           bundler-cache: true
       - name: Run the default task
         run: bundle exec rake
+      - name: Check clients that act in random orders
+        run: bundle exec rake random
 
   conformance:
     runs-on: ubuntu-latest
