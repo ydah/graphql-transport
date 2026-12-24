@@ -40,9 +40,11 @@ RSpec.describe GraphQL::Transport::Shutdown do
     reloader = Class.new(ActiveSupport::Reloader)
     stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))
     Sync do
-      session("closed", until_told: false)
-      session("open")
+      session("closed", until_told: false).wait
+      shutdown.add(open = double(shut_down: nil))
+      allow(open).to receive(:shut_down) { told << "open" }
       reloader.new.class_unload!
+      shutdown.delete(open)
     end
     expect(told).to eq(["open"])
   end
