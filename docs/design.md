@@ -196,7 +196,7 @@ sequenceDiagram
 
 オブジェクトの直列化には `GraphQL::Subscriptions::Serialize` を使う。ActiveRecord のレコードは GlobalID の文字列になり、受け取った各プロセスで読み直される[13]。プロセスが 4 つなら、1 件のイベントで最大 4 回の読み直しが起きる。
 
-フィンガープリントの扱いは graphql-ruby に従う。購読が `broadcast: true` なら、フィンガープリントは「トピックとクエリのフィンガープリント」で、同じクエリの購読者は 1 回の実行結果を共有する。そうでなければ購読ごとに一意な値になり、購読者ごとに実行する（subscriptions/event.rb の `fingerprint`）。購読者が多いトピックでは、`broadcast: true` にできるかを利用者に検討してもらう。README にその旨を書く。graphql-ruby は、`use` に `broadcast: true` を渡したときだけ BroadcastAnalyzer を組み込む（subscriptions.rb の `initialize`）。フィールドに `broadcastable: true` を付けただけでは実行は共有されない（実装時に spec で確認）。
+フィンガープリントの扱いは graphql-ruby に従う。購読が `broadcast: true` なら、フィンガープリントは「トピックとクエリのフィンガープリント」で、同じクエリの購読者は 1 回の実行結果を共有する。そうでなければ購読ごとに一意な値になり、購読者ごとに実行する（subscriptions/event.rb の `fingerprint`）。購読者が多いトピックでは、`broadcast: true` にできるかを利用者に検討してもらう。README にその旨を書く。購読者ごとの実行は、5 ms（`TIME_SLICE`）を超えるたびにほかのタスクへ実行を譲る。譲らないと、全員分の実行が終わるまで結果が送信されず、同じプロセスのほかのクライアントも待つ（docs/load-test.md）。graphql-ruby は、`use` に `broadcast: true` を渡したときだけ BroadcastAnalyzer を組み込む（subscriptions.rb の `initialize`）。フィールドに `broadcastable: true` を付けただけでは実行は共有されない（実装時に spec で確認）。
 
 実行結果を共有する購読者には、JSON への変換も 1 回で済ませ、同じ文字列を配る。1,000 人の購読者に約 13 KB の結果を配る試験（交互に 5 回ずつ、30 件の中央値）では、1 件の配信が 64〜236 ms から 22〜111 ms になった。約 2 KB の結果では差が出なかった。トピックごとの購読の表は、イベントをキーにした Hash（`compare_by_identity`）で持つ。配列では 1 件の削除に購読者の数に比例した時間がかかり、5,000 人が抜けるのに合計 654 ms かかっていた（Hash では 0.3 ms）。
 

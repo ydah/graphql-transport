@@ -18,6 +18,7 @@
 - WebSocket compression (permessage-deflate) is no longer negotiated. With the timers now in one task, an idle connection takes about 200 KB instead of 440 KB
 - A WebSocket message takes one write to the network instead of two, and messages that wait together go out together, up to 16 KB. An SSE response sends the events that wait together, and the end of the response, in one write
 - The result of a broadcast subscription is serialized once for all its subscribers
+- Results are sent while those of the other subscribers are still being made. One event used to block the whole process until every subscriber without `broadcast: true` had its result
 - Removing a subscription no longer takes time proportional to the subscribers of its topic
 - A request whose `extensions` is not an object is invalid
 - `trigger` raises for an object without a GlobalID or a JSON form. Subscribers used to receive the text `#<Post:0x...>` in its place

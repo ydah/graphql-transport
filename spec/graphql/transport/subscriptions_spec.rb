@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "graphql/transport/broker/remote"
+
 RSpec.describe GraphQL::Transport::Subscriptions, :async do
   include SessionHelpers
 
@@ -75,6 +77,23 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     trigger("in-executor", "x")
     socket.receive
     expect(wrapped).to eq(3)
+  end
+
+  it "sends results while the other subscribers' are still being made, with events in order" do
+    stub_const("GraphQL::Transport::Subscriptions::TIME_SLICE", 0)
+    sockets = Array.new(20) { |i| acknowledged(user: "u#{i}").tap { |socket| subscribe_post(socket, "1", "many") } }
+    settle(*sockets)
+    before = TestApp::PostUpdated.updates
+    trigger("many", "first")
+    trigger("many", "second")
+    titles = [sockets.first.receive]
+    expect(TestApp::PostUpdated.updates - before).to be < 20
+    sockets.last.send_json(id: "1", type: "complete")
+    titles << sockets.first.receive
+    expect(titles.map { |message| message["payload"]["data"]["postUpdated"]["post"]["title"] }).to eq(%w[first second])
+    others = sockets[1..-2].map { |socket| Array.new(2) { socket.receive["payload"]["data"]["postUpdated"]["post"] } }
+    expect(others.map { |posts| posts.map { |post| post["title"] } }).to all(eq(%w[first second]))
+    expect(sockets.last.silent?).to be(true)
   end
 
   it "refuses to trigger with an object that would reach subscribers as its to_s" do

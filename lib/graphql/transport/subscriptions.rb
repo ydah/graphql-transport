@@ -13,6 +13,9 @@ module GraphQL
     # The tables are touched only from fibers of one thread, so they need no lock.
     class Subscriptions < GraphQL::Subscriptions
       CHANNEL_PREFIX = "graphql-transport:event:"
+      # Seconds that the subscribers of an event, each with a result of its own, may take before everything else in the
+      # process gets a turn, including the tasks that send the results.
+      TIME_SLICE = 0.005
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
                "Active Job, require \"global_id/railtie\" in config/application.rb"
 
@@ -103,9 +106,22 @@ module GraphQL
         by_fingerprint = @events[topic] or return
         object = GraphQL::Subscriptions::Serialize.load(payload)
         Instrumentation.instrument("deliver", { topic: topic }) do |event|
-          event[:count] = by_fingerprint.values.sum { |events| Executor.wrap { deliver_once(events.keys, object) } }
+          resumed_at = now
+          event[:count] = by_fingerprint.values.sum do |events|
+            resumed_at = let_others_run if now - resumed_at > TIME_SLICE
+            Executor.wrap { deliver_once(events.keys, object) }
+          end
         end
       end
+
+      # The broker waits meanwhile, so events stay in order. A result needs several turns to reach the network: one for
+      # the session's writer, and one for the task in Falcon that writes to the socket.
+      def let_others_run
+        3.times { Async::Task.current?&.yield }
+        now
+      end
+
+      def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       # Subscribers that share a fingerprint (broadcast: true) share one execution and its JSON.
       def deliver_once(events, object)
