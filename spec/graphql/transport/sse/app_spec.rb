@@ -135,6 +135,14 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
       expect(handlers).to be_empty
       expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
     end
+
+    it "stops the server's task instead of failing it, which would log a warning for every client" do
+      body = post({ query: subscription }, max_outbox: 0).last
+      reading = Async { body.read }
+      trigger("x")
+      expect(reading.wait).to be_nil
+      expect(reading).to be_stopped
+    end
   end
 
   it "releases the subscription when on_revalidate raises" do

@@ -44,7 +44,7 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
     def connections(&) = capture(&).select { |name, _| name.start_with?("connect.", "disconnect.") }
 
     connected = ["connect.graphql_transport", { transport: :sse, accepted: true }]
-    disconnected = ["disconnect.graphql_transport", { transport: :sse, duration: Float }]
+    disconnected = ["disconnect.graphql_transport", { transport: :sse, duration: Float, reason: nil }]
 
     it "publishes connect and one disconnect for a request" do
       events = connections do
@@ -64,6 +64,15 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
         body.close
       end
       expect(events).to match([connected, disconnected])
+    end
+
+    it "tells why the server cut a response off" do
+      events = connections do
+        body = sse(max_outbox: 0).call(env("POST",
+                                           input: JSON.generate(query: "subscription { greeted { greeting } }"))).last
+        expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted)
+      end
+      expect(events.last.last).to include(reason: "the client reads too slowly")
     end
 
     it "publishes only connect for a refused request" do

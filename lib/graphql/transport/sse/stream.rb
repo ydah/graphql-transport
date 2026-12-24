@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "async"
 require "json"
 require "protocol/http/body/readable"
 
@@ -10,7 +11,8 @@ module GraphQL
       # The server reads the next event once the network took the last one, so max_outbox bounds what a slow client
       # can make it hold.
       class Stream < ::Protocol::HTTP::Body::Readable
-        class Aborted < GraphQL::Error; end
+        # Falcon cuts the connection for any exception, but logs a warning with a backtrace unless its task was stopped.
+        class Aborted < Async::Stop; end
 
         KEEPALIVE = ":\n\n"
         COMPLETE = "event: complete\ndata: \n\n"
@@ -88,7 +90,7 @@ module GraphQL
         def report_disconnect
           duration = now - (@started_at or return)
           @started_at = nil
-          Instrumentation.instrument("disconnect", { transport: :sse, duration: duration })
+          Instrumentation.instrument("disconnect", { transport: :sse, duration: duration, reason: @aborted })
         end
 
         def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)

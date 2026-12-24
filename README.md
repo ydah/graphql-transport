@@ -209,7 +209,7 @@ When ActiveSupport::Notifications is loaded, these events are published:
 | `connect.graphql_transport` | `transport` (`:websocket` or `:sse`), `accepted` |
 | `operation.graphql_transport` | `operation_name`, `operation_type` |
 | `deliver.graphql_transport` | `topic`, `count` (subscribers delivered to) |
-| `disconnect.graphql_transport` | `transport`, `duration`, and for a WebSocket `code` (the close code the server sent, `nil` when the client closed) |
+| `disconnect.graphql_transport` | `transport`, `duration`, and for a WebSocket `code` (the close code the server sent, `nil` when the client closed), for SSE `reason` (why the server cut the response off, such as `the client reads too slowly`, otherwise `nil`) |
 | `broker.graphql_transport` | `event: :reconnect` |
 
 With SSE, every operation is a connection. In the single connection mode a connection is a reserved stream. A refused SSE request publishes no `disconnect`. Queries and variables are never logged.

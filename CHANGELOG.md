@@ -9,7 +9,7 @@
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - Connections close with 1001 when the server stops
 - Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected
-- The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`
+- The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`. `disconnect` has the `reason` when the server cut the response off
 - When Rails reloads code in development, open connections close so that clients subscribe again to the new schema. They stayed open and received no more events
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- The server logged a warning with a backtrace for every SSE response that it cut off, so one per client whenever it stopped or Rails reloaded code
 - A broker whose connection died without a sign, as when the server's host disappears, received no more events. It now asks the server after 15 seconds without an event, and reconnects when no answer comes
 - A WebSocket client whose connection was reset, for example because its process died, logged a warning with a backtrace. So did one that the server dropped because it did not answer
 - Stopping the server's task while it closed a stream of the SSE single connection mode could leave subscriptions in memory
