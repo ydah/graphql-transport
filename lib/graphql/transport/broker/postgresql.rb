@@ -45,6 +45,12 @@ module GraphQL
 
         def errors = [PG::Error]
 
+        def check_publisher
+          query(@publisher, "SELECT 1") if @publisher && @publisher_pid == Process.pid
+        rescue PG::Error
+          close_publisher
+        end
+
         def connect
           @subscriber = PG.connect(*@arguments)
           listen_to_channel

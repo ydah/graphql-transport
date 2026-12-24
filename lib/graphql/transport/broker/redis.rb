@@ -45,6 +45,13 @@ module GraphQL
 
         def errors = [RedisClient::Error]
 
+        # The client connects again by itself for the next command.
+        def check_publisher
+          @publisher.call("PING")
+        rescue RedisClient::Error
+          nil
+        end
+
         def connect
           @pubsub = @config.new_client.pubsub
           @send_lock.synchronize { @pubsub.call("SUBSCRIBE", *@handlers.keys) } unless @handlers.empty?

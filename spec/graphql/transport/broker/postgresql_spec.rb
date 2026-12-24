@@ -115,6 +115,18 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
     expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(%w[before after])
   end
 
+  it "notices before it publishes that the server closed the idle connection" do
+    stub_const("GraphQL::Transport::Broker::Remote::IDLE", 0)
+    listen
+    publisher.publish(channel, "before")
+    admin.exec_params("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
+                      ["#{application_name}-publisher"])
+    sleep 0.1
+    publisher.publish(channel, "after")
+    expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(%w[before after])
+    expect(received.pop(timeout: 0.2)).to be_nil
+  end
+
   it "does not share the publisher's connection with a forked process" do
     publisher.publish(channel, "parent")
     broker = publisher

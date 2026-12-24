@@ -111,6 +111,21 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     proxy&.close
   end
 
+  it "notices before it publishes that the server closed the idle connection" do
+    stub_const("GraphQL::Transport::Broker::Remote::IDLE", 0)
+    broker = described_class.new(url: url, id: "#{client_name}-publisher")
+    subscriber.subscribe(channel) { |payload| received << payload }
+    wait_until { subscribers == 1 }
+    broker.publish(channel, "before")
+    line = admin.call("CLIENT", "LIST").lines.find { |l| l.include?(" name=#{client_name}-publisher ") }
+    admin.call("CLIENT", "KILL", "ID", line[/\Aid=(\d+)/, 1])
+    broker.publish(channel, "after")
+    expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(%w[before after])
+    expect(received.pop(timeout: 0.2)).to be_nil
+  ensure
+    broker&.close
+  end
+
   it "publishes broker.graphql_transport when it reconnects" do
     events = []
     callback = ->(_name, _start, _finish, _id, payload) { events << payload }

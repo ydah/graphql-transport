@@ -15,12 +15,14 @@ module GraphQL
         HEARTBEAT = 15
         TIMEOUT = 10
         MAX_RECONNECT_DELAY = 30
+        IDLE = 1 # seconds after which #publish asks the server whether the connection still works
 
         def initialize
           super
           @handlers = {}
           @listener = nil
           @publish_lock = Thread::Mutex.new
+          @published_at = nil
         end
 
         def subscribe(channel, &handler)
@@ -49,11 +51,18 @@ module GraphQL
             return yield
           end
           begin
-            publish.call
+            check_publisher if @published_at && now - @published_at >= IDLE
+            publish.call.tap { @published_at = now }
           ensure
             @publish_lock.unlock
           end
         end
+
+        # Servers and firewalls close connections that nobody uses. Sending an event a second time after a failure could
+        # deliver it twice, so subclasses find out before they send it, and replace a connection that does not answer.
+        def check_publisher = nil
+
+        def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
         # Not a child of the current request's task: the listener serves every session in the process.
         def start_listener
