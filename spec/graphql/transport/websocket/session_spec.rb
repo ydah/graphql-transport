@@ -340,7 +340,7 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     socket.disconnect
     sleep 0.01
     Fiber.scheduler.raise(fiber, IOError.new("stream closed in another thread"))
-    expect { task.wait }.to raise_error(IOError)
+    expect { task.wait }.not_to raise_error
     sleep 0.2
     expect(counts.call).to eq(before)
   end

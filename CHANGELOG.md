@@ -24,7 +24,7 @@
 
 ### Fixed
 
-- A WebSocket client whose connection was reset, for example because its process died, logged a warning with a backtrace
+- A WebSocket client whose connection was reset, for example because its process died, logged a warning with a backtrace. So did one that the server dropped because it did not answer
 - Stopping the server's task while it closed a stream of the SSE single connection mode could leave subscriptions in memory
 - A subscription still executing when its client disconnected could stay in memory for good, if the client had others and the broker took time to unsubscribe from them
 - A client that disappeared while messages were queued for it could leave its connection, subscriptions and queue in memory for good

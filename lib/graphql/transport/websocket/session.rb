@@ -33,8 +33,7 @@ module GraphQL
           @writer = @barrier.async { write_outbox }
           read_loop
         ensure
-          # In a task of its own: the server may stop this one, and closing its socket raises in here a second time.
-          Async::Task.run(Fiber.scheduler) { clean_up }.wait
+          clean_up_in_own_task
         end
 
         def shut_down = close(1001, "Going away")
@@ -58,6 +57,14 @@ module GraphQL
         end
 
         private
+
+        # The server may stop the session's task. And when the socket was closed during a read, Ruby raises in that task
+        # a second time, after the read; the cleaning goes on without it.
+        def clean_up_in_own_task
+          Async::Task.run(Fiber.scheduler) { clean_up }.wait
+        rescue IOError
+          nil
+        end
 
         def clean_up
           code = @close_code
