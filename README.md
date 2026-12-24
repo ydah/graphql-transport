@@ -35,7 +35,7 @@ GRAPHQL_WS = GraphQL::Transport::WebSocket::App.new(
 )
 ```
 
-Mount it with `map("/graphql/ws") { run GRAPHQL_WS }` in `config.ru`, or `mount GRAPHQL_WS, at: "/graphql/ws"` in Rails routes, and run the app with Falcon. Trigger events the graphql-ruby way, from any process that loads the schema, including background jobs without WebSocket connections:
+Mount it with `map("/graphql/ws") { run GRAPHQL_WS }` in `config.ru` and run the app with Falcon, or see [Running in Rails](#running-in-rails). Trigger events the graphql-ruby way, from any process that loads the schema, including background jobs without WebSocket connections:
 
 ```ruby
 AppSchema.subscriptions.trigger(:post_updated, { id: post.id }, post)
@@ -66,6 +66,17 @@ A client that takes no data for `keepalive` + `pong_timeout` seconds is closed w
 
 ### Running in Rails
 
+Build the endpoints in `config/routes.rb`, without a constant. An initializer cannot refer to the schema, and Rails loads the routes again when it reloads the code:
+
+```ruby
+Rails.application.routes.draw do
+  options = { schema: AppSchema, allowed_origins: ["https://app.example.com"], on_connect: ->(payload, request) { ... } }
+  mount GraphQL::Transport::WebSocket::App.new(**options), at: "/graphql/ws"
+  mount GraphQL::Transport::HTTP::App.new(**options), at: "/graphql/http"
+end
+```
+
+- In development, start the app with `bin/rails server -u falcon`. Without `-u`, Rails prefers Puma if it is in the Gemfile, and a WebSocket request raises an error that says so.
 - Set `config.active_support.isolation_level = :fiber` in `config/application.rb`. Falcon runs every request of a process in one thread, and they would share `CurrentAttributes` and database connections otherwise.
 - Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
 - Operations, updates and the callbacks run in the application's executor. Database connections that they lease go back to the pool when they end, and not when the client disconnects. Fields that a dataloader resolves run in fibers of their own, so call `with_connection` there instead of `lease_connection`.
@@ -183,7 +194,7 @@ For subscriptions that need a result of their own per subscriber, `use GraphQL::
 | `GraphQL::Transport::Broker::Redis.new(url:, **redis_client_options)` | Several processes or hosts | At most once |
 | `GraphQL::Transport::Broker::PostgreSQL.new(url:, **pg_connect_options)` | Several processes or hosts, without Redis | At most once |
 
-Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record. A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so clients that were connected have to subscribe again.
+Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record. A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so the server closes the open connections. `graphql-ws` and `graphql-sse` connect and subscribe again by themselves.
 
 Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. If a client must not miss updates, have it re-query the current state when it reconnects.
 

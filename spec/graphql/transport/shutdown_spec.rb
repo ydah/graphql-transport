@@ -36,6 +36,17 @@ RSpec.describe GraphQL::Transport::Shutdown do
     expect(told).to contain_exactly("first", "second")
   end
 
+  it "tells the open sessions before Rails reloads the code" do
+    reloader = Class.new(ActiveSupport::Reloader)
+    stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))
+    Sync do
+      session("closed", until_told: false)
+      session("open")
+      reloader.new.class_unload!
+    end
+    expect(told).to eq(["open"])
+  end
+
   it "does not keep the reactor running once every session has ended" do
     Sync do
       session("a", until_told: false)

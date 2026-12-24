@@ -70,7 +70,7 @@ module GraphQL
           end
         end
 
-        def shut_down = abort_with("the server is stopping")
+        def shut_down = abort_with("the server is stopping or reloading its code")
 
         # The server calls this when the response is over, whether it completed or the client went away.
         def close(_error = nil)

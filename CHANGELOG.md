@@ -10,6 +10,7 @@
 - Connections close with 1001 when the server stops
 - Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected
 - The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`
+- When Rails reloads code in development, open connections close so that clients subscribe again to the new schema. They stayed open and received no more events
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed
@@ -20,6 +21,7 @@
 - Removing a subscription no longer takes time proportional to the subscribers of its topic
 - A request whose `extensions` is not an object is invalid
 - `trigger` raises for an object without a GlobalID or a JSON form. Subscribers used to receive the text `#<Post:0x...>` in its place
+- `GraphQL::Transport::WebSocket::App` raises an error that names Falcon when another server runs it. It closed every connection with 1000
 - A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408
 
 ### Fixed

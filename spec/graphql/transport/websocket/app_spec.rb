@@ -26,6 +26,14 @@ RSpec.describe GraphQL::Transport::WebSocket::App do
     expect(call(origin: "https://evil.example")).to eq([403, { "content-type" => "text/plain" }, ["Forbidden"]])
   end
 
+  it "names the server it needs when another one runs it" do
+    env = Rack::MockRequest.env_for("/graphql", "HTTP_UPGRADE" => "websocket", "HTTP_CONNECTION" => "Upgrade",
+                                                "HTTP_SEC_WEBSOCKET_PROTOCOL" => "graphql-transport-ws",
+                                                "rack.protocol" => ["websocket"])
+    expect { described_class.new(schema: TestApp::Schema, allowed_origins: :any).call(env) }
+      .to raise_error(GraphQL::Error, /needs Falcon/)
+  end
+
   it "requires on_revalidate with revalidate_every" do
     expect { described_class.new(schema: TestApp::Schema, allowed_origins: :any, revalidate_every: 60) }
       .to raise_error(ArgumentError, /on_revalidate/)

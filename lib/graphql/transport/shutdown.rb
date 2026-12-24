@@ -6,10 +6,14 @@ module GraphQL
   module Transport
     # Calls #shut_down on the open sessions when the server stops. Falcon lets the requests in progress finish, so it
     # does not interrupt the task a session runs in, but it does interrupt a task that belongs to no request.
+    # Does the same before Rails reloads the code: the sessions keep the old schema, which triggers no longer reach, and
+    # a client that connects again gets the new one.
     class Shutdown
       def initialize
         @sessions = {}.compare_by_identity
         @idle = nil # closed to end the watcher, which would keep the reactor running
+        application = ::Rails.application if defined?(::Rails.application)
+        application&.reloader&.before_class_unload(&method(:shut_down_sessions))
       end
 
       def add(session)
@@ -34,9 +38,11 @@ module GraphQL
         Async::Task.run(Fiber.scheduler, annotation: "graphql-transport shutdown") do
           idle.pop
         ensure
-          @sessions.keys.each(&:shut_down) unless idle.closed? # rubocop:disable Style/HashEachMethods
+          shut_down_sessions unless idle.closed?
         end
       end
+
+      def shut_down_sessions = @sessions.keys.each(&:shut_down) # rubocop:disable Style/HashEachMethods
     end
   end
 end
