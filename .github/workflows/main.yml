@@ -54,6 +54,11 @@ jobs:
           bundler-cache: true
       - name: Run the default task
         run: bundle exec rake
+      - name: Run the specs with Execution::Next
+        if: matrix.gemfile == 'Gemfile'
+        run: bundle exec rspec
+        env:
+          EXECUTION_NEXT: "1"
       - name: Check clients that act in random orders
         run: bundle exec rake random
 
