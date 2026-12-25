@@ -16,13 +16,20 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    name: Ruby ${{ matrix.ruby }}
+    name: Ruby ${{ matrix.ruby }}, ${{ matrix.gemfile }}
     strategy:
       matrix:
         ruby:
           - '3.3'
           - '3.4'
           - '4.0'
+        gemfile:
+          - Gemfile
+        include:
+          - ruby: '3.3'
+            gemfile: gemfiles/oldest.gemfile
+    env:
+      BUNDLE_GEMFILE: ${{ matrix.gemfile }}
     services:
       redis:
         image: redis:7
