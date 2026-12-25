@@ -24,7 +24,10 @@ module GraphQL
           end
 
           def read(size)
-            return @stream.read(size) if size <= CONTROL_FRAME_BYTES || size <= @limit
+            if size <= CONTROL_FRAME_BYTES || size <= @limit
+              data = receive(size)
+              return (data if data&.bytesize == size) # the framer would take a cut header for a whole one
+            end
 
             discard(size)
             throw :oversized
@@ -55,9 +58,18 @@ module GraphQL
 
           private
 
+          # protocol-http1 drops its stream when it closes the connection, as after a failed write, and still reads on.
+          def receive(size)
+            @stream.read(size)
+          rescue NoMethodError => e
+            raise unless e.name == :readpartial && e.receiver.nil?
+
+            raise EOFError, "The connection is closed"
+          end
+
           # Reads the payload away, so the frames after it, such as the client's close frame, are still understood.
           def discard(size)
-            while size.positive? && (chunk = @stream.read([size, DISCARD_BYTES].min))
+            while size.positive? && (chunk = receive([size, DISCARD_BYTES].min))
               size -= chunk.bytesize
             end
           end

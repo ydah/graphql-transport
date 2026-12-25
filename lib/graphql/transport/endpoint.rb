@@ -55,6 +55,8 @@ module GraphQL
         body = (request.body&.read(@config.max_message_bytes + 1) if request.post?).to_s
         request.set_header("rack.input", StringIO.new(body)) if request.post?
         String.new(body, encoding: "UTF-8")
+      rescue EOFError, Errno::ECONNRESET, ::Protocol::HTTP::Error
+        "" # cut off by the client, or not in the chunks it announced; the answer is that of an invalid request
       end
 
       def parse(request, body)

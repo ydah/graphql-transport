@@ -79,6 +79,15 @@ RSpec.describe GraphQL::Transport::HTTP::App do
     expect(app.call(Rack::MockRequest.env_for("/", method: "PUT")).first).to eq(405)
   end
 
+  it "answers a body that the client cut off with 400" do
+    [EOFError, Errno::ECONNRESET, Protocol::HTTP::RemoteError].each do |error|
+      input = StringIO.new
+      input.define_singleton_method(:read) { |*| raise error }
+      env = Rack::MockRequest.env_for("/", method: "POST", "CONTENT_TYPE" => "application/json")
+      expect(app.call(env.merge("rack.input" => input)).first).to eq(400)
+    end
+  end
+
   it "does not take subscriptions" do
     expect { app(allowed_operations: %i[query subscription]) }.to raise_error(ArgumentError, /WebSocket or SSE/)
   end
