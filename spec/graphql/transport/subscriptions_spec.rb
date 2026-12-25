@@ -181,6 +181,8 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
 
     it "gives results that are made at the same time a dataloader each" do
+      skip "it stops forever in a reactor" if Gem::Version.new(GraphQL::VERSION) < Gem::Version.new("2.6.5")
+
       schema = schema_with(dataloader: GraphQL::Dataloader::AsyncDataloader, shared_dataloader: true, concurrency: 2)
       expect(deliver(schema, "a")).to eq([%w[A]] * 4)
       expect(fetches).to eq(%w[a a])
