@@ -24,7 +24,7 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
 
     expect(events.to_h { |name, payload| [name, payload] }).to include(
       "connect.graphql_transport" => { transport: :websocket, accepted: true },
-      "operation.graphql_transport" => { operation_name: nil, operation_type: "subscription" },
+      "operation.graphql_transport" => { operation_name: nil, operation_type: "subscription", errors: 0 },
       "deliver.graphql_transport" => { topic: ":postUpdated:id:instrumented", count: 1 },
       "disconnect.graphql_transport" => hash_including(transport: :websocket, code: nil, duration: a_kind_of(Float))
     )
@@ -38,8 +38,20 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
                                               "CONTENT_TYPE" => "application/json"))
     end
     expect(events).to eq([["batch.graphql_transport",
-                           { operations: [{ operation_name: "A", operation_type: "query" },
-                                          { operation_name: nil, operation_type: nil }] }]])
+                           { operations: [{ operation_name: "A", operation_type: "query", errors: 0 },
+                                          { operation_name: nil, operation_type: nil, errors: 1 }] }]])
+  end
+
+  it "names an operation although the request does not, and counts its errors" do
+    app = GraphQL::Transport::HTTP::App.new(schema: TestApp::Schema, allowed_origins: :any)
+    events = capture do
+      ["query Named { ping }", "query Wrong { nope }"].each do |query|
+        app.call(Rack::MockRequest.env_for("/", method: "POST", input: JSON.generate(query: query),
+                                                "CONTENT_TYPE" => "application/json"))
+      end
+    end
+    expect(events.map(&:last)).to eq([{ operation_name: "Named", operation_type: "query", errors: 0 },
+                                      { operation_name: "Wrong", operation_type: "query", errors: 1 }])
   end
 
   describe "with SSE" do

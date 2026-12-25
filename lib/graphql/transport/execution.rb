@@ -84,7 +84,7 @@ module GraphQL
       def self.execute(schema, payload, context)
         Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
           result = Executor.wrap { schema.execute(**options(payload, context)) }
-          event[:operation_type] = result.query.selected_operation&.operation_type
+          event.update(describe(result))
           result.to_h
         end
       end
@@ -94,14 +94,19 @@ module GraphQL
         Instrumentation.instrument("batch") do |event|
           queries = payloads.map { |payload| options(payload, context.dup) }
           results = Executor.wrap { schema.multiplex(queries, context: context.dup) }
-          event[:operations] = results.map do |result|
-            query = result.query
-            { operation_name: query.operation_name, operation_type: query.selected_operation&.operation_type }
-          end
+          event[:operations] = results.map { |result| describe(result) }
           results.map(&:to_h)
         end
       end
       private_class_method :execute_all
+
+      # For the events. A client may leave the name out of a request whose document has only one operation.
+      def self.describe(result)
+        operation = result.query.selected_operation
+        { operation_name: operation&.name || result.query.operation_name, operation_type: operation&.operation_type,
+          errors: result.to_h.fetch("errors", []).size }
+      end
+      private_class_method :describe
 
       def self.options(payload, context)
         { query: payload["query"], variables: payload["variables"], operation_name: payload["operationName"],
