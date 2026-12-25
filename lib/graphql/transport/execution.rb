@@ -90,7 +90,7 @@ module GraphQL
 
       def self.options(payload, context)
         { query: payload["query"], variables: payload["variables"], operation_name: payload["operationName"],
-          context: context }
+          context: context, validate: payload.fetch(:validate, true) }
       end
       private_class_method :options
 

@@ -47,7 +47,8 @@ module GraphQL
         revalidate_every: ["a number or nil", OPTIONAL_NUMBER],
         persisted_documents: ['a Hash of documents by id, without the prefix "sha256:", or a lambda', DOCUMENTS]
       }.freeze
-      NEEDS = { persisted_documents_only: :persisted_documents, revalidate_every: :on_revalidate }.freeze
+      NEEDS = { persisted_documents_only: :persisted_documents, validate_persisted_once: :persisted_documents,
+                revalidate_every: :on_revalidate }.freeze
 
       def self.verify!(options)
         options.each do |name, value|

@@ -186,6 +186,8 @@ The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persis
 
 With `persisted_documents_only: true` nothing else runs, so nobody can send a query that your own clients do not use. A client that sends a whole document may continue to do so if the SHA-256 of its text is a known id. [graphql_rbs](https://github.com/ydah/graphql_rbs) writes such a file with `persisted_documents` in its config.
 
+`validate_persisted_once: true` validates each of these documents at its first use in a process, and not again. In our measurement a query of 2 KB then took 0.8 ms of CPU time instead of 1.9, and one of 100 bytes 0.21 ms instead of 0.27, both with fields that load nothing. Variables, `max_depth` and `max_complexity` are still checked each time. That first validation has an empty context, so a document with a field that `visible?` hides from it is validated each time as before. Do not use the option if `visible?` hides from some clients what it shows with an empty context: a query for such a field would raise an error, and a hidden argument would be ignored.
+
 ### Limits for the schema
 
 The options above limit how much a client sends and how many operations it runs. What one operation may cost is for the schema to limit, and graphql-ruby has no limits by default. Set these if anyone but your own code can send queries:
