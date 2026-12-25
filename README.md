@@ -230,7 +230,7 @@ GraphQL::Transport.stats
 | Dependency | Versions |
 |---|---|
 | Ruby | 3.3, 3.4, 4.0 |
-| graphql | >= 2.5, < 3 (tested with 2.6.16, with and without `GraphQL::Execution::Next`) |
+| graphql | >= 2.5, < 3 (tested with 2.5.0 and the latest 2.6, with and without `GraphQL::Execution::Next`) |
 | falcon | 0.5x (tested with 0.57.0) |
 | async / async-websocket | 2.x / >= 0.30 |
 | redis-client | 0.2x and later, for the Redis broker |

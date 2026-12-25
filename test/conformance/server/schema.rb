@@ -2,6 +2,13 @@
 
 require "graphql/transport"
 
+# This option came with Execution::Next, and the older versions of graphql that the gem supports do not know it.
+unless GraphQL::Schema::Field.instance_method(:initialize).parameters.include?(%i[key resolve_legacy_instance_method])
+  GraphQL::Schema::Field.prepend(Module.new do
+    def initialize(**options, &) = super(**options.except(:resolve_legacy_instance_method), &)
+  end)
+end
+
 module TestApp
   class PostType < GraphQL::Schema::Object
     field :id, ID, null: false, hash_key: "id", broadcastable: true
