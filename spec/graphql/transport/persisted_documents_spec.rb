@@ -72,6 +72,68 @@ RSpec.describe GraphQL::Transport::PersistedDocuments do
     expect { app(persisted_documents_only: true) }.to raise_error(ArgumentError, /needs persisted_documents/)
   end
 
+  describe "validate_persisted_once" do
+    let(:schema) do
+      admin_field = Class.new(GraphQL::Schema::Field) { def visible?(context) = super && context.fetch(:admin) }
+      query_type = Class.new(TestApp::QueryType) do
+        graphql_name "Query"
+        field_class admin_field
+        field :secret, String, resolve_legacy_instance_method: true
+
+        def secret = "s"
+      end
+      Class.new(TestApp::Schema) { query query_type }
+    end
+    let(:documents) do
+      { "ping" => "{ ping }", "echo" => "mutation ($text: String!) { echo(text: $text) }",
+        "secret" => "{ secret }", "wrong" => "{ pong }" }
+    end
+
+    before { allow(GraphQL::StaticValidation::ValidationContext).to receive(:new).and_call_original }
+
+    def run(payload, context: { admin: false }, **options)
+      config = GraphQL::Transport::HTTP::Config.new(schema: schema, allowed_origins: [],
+                                                    persisted_documents: documents, **options)
+      GraphQL::Transport::Execution.run(config, payload, context: context, allowed: config.allowed_operations)
+    end
+
+    def once(id, **) = run({ "documentId" => id }, validate_persisted_once: true, **)
+
+    def expect_validations(count)
+      expect(GraphQL::StaticValidation::ValidationContext).to have_received(:new).exactly(count).times
+    end
+
+    it "validates a document the first time only, and the variables each time" do
+      3.times { expect(once("ping")).to eq("data" => { "ping" => "pong" }) }
+      expect_validations(1)
+      %w[a b].each do |text|
+        payload = { "documentId" => "echo", "variables" => { "text" => text } }
+        expect(run(payload, validate_persisted_once: true)).to eq("data" => { "echo" => text })
+      end
+      expect(once("echo").dig("errors", 0, "message")).to match(/Variable \$text of type String! was provided invalid/)
+      expect_validations(2)
+    end
+
+    it "validates for each viewer a document with a field that not everybody sees" do
+      2.times do
+        expect(once("secret", context: { admin: true })).to eq("data" => { "secret" => "s" })
+        expect(once("secret").dig("errors", 0, "message")).to eq("Field 'secret' doesn't exist on type 'Query'")
+      end
+    end
+
+    it "reports the errors of an invalid document each time" do
+      2.times { expect(once("wrong").dig("errors", 0, "message")).to start_with("Field 'pong' doesn't exist") }
+    end
+
+    it "validates every time without the option, and whatever else a client sends" do
+      2.times { run({ "documentId" => "ping" }) }
+      expect_validations(2)
+      2.times { run({ "query" => "{ ping }", "validate" => false }, validate_persisted_once: true) }
+      expect_validations(4)
+      expect { app(validate_persisted_once: true) }.to raise_error(ArgumentError, /needs persisted_documents/)
+    end
+  end
+
   describe "over the other transports", :async do
     include SessionHelpers
 
