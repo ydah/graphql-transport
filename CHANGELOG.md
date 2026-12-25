@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- `Rails.error`, and with it an error tracker, hears of an error that an update raises, and of an event whose record is gone. They were only logged, although the subscribers miss the event. The `deliver` event has the number of such subscribers as `failed`
 - The `operation` event has the name of an operation also when the client sends no `operationName`, which it may leave out for a document with a single operation
 - `allowed_origins:` given as a String allowed every origin that is a part of it. `"https://app.example.com"` let in `https://app.example.co`. The endpoints now refuse anything but an array of origins or `:any`
 - Wrong values of the other options, such as `keepalive: "25"` or `allowed_operations: ["query"]`, raise an `ArgumentError` when the endpoint is built. They used to fail at a request, or to refuse every operation
