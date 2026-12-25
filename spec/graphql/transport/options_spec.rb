@@ -72,6 +72,18 @@ RSpec.describe GraphQL::Transport::Options do
     end
   end
 
+  it "refuses to keep documents of clients where the application's own are expected" do
+    register = ->(_id, _document) {}
+    expect { build(apps[2], register_document: register) }
+      .to raise_error(ArgumentError, "register_document needs persisted_documents")
+    expect { build(apps[2], persisted_documents: {}, register_document: {}) }
+      .to raise_error(ArgumentError, /\Aregister_document must be callable with the id and the document/)
+    %i[persisted_documents_only validate_persisted_once].product(apps) do |name, app|
+      expect { build(app, persisted_documents: {}, register_document: register, name => true) }
+        .to raise_error(ArgumentError, "#{name} does not work with register_document")
+    end
+  end
+
   it "refuses wrong options of the subscriptions" do
     {
       { shared_dataloaders: true } => /unknown options: shared_dataloaders/, { broker: nil } => /broker must be/,

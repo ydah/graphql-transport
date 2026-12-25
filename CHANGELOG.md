@@ -7,6 +7,7 @@
 - `max_batch_size:` of `GraphQL::Transport::HTTP::App` accepts several operations in one request, as Apollo Client's `BatchHttpLink` sends them
 - `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
 - `persisted_documents:` runs operations that a client names by an id or SHA-256, and `persisted_documents_only: true` refuses all others
+- `register_document:` keeps the documents that clients send with their SHA-256, for Apollo's automatic persisted queries
 - `validate_persisted_once: true` validates a persisted document once per process instead of at every request. A query of 2 KB takes less than half the CPU time
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - Connections close with 1001 when the server stops

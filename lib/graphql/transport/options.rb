@@ -45,18 +45,33 @@ module GraphQL
         max_upload_bytes: ["a number or nil", OPTIONAL_NUMBER],
         max_batch_size: ["a number or nil", OPTIONAL_NUMBER],
         revalidate_every: ["a number or nil", OPTIONAL_NUMBER],
-        persisted_documents: ['a Hash of documents by id, without the prefix "sha256:", or a lambda', DOCUMENTS]
+        persisted_documents: ['a Hash of documents by id, without the prefix "sha256:", or a lambda', DOCUMENTS],
+        register_document: ["callable with the id and the document",
+                            ->(value) { value.nil? || CALLABLE_WITH[2, value] }]
       }.freeze
       NEEDS = { persisted_documents_only: :persisted_documents, validate_persisted_once: :persisted_documents,
-                revalidate_every: :on_revalidate }.freeze
+                register_document: :persisted_documents, revalidate_every: :on_revalidate }.freeze
+      # These two rely on documents that the application chose. validate_persisted_once would also remember, without a
+      # limit, every document that a client sends.
+      OWN_DOCUMENTS = %i[persisted_documents_only validate_persisted_once].freeze
 
       def self.verify!(options)
         options.each do |name, value|
           expected, rule = RULES[name]
           raise ArgumentError, "#{name} must be #{expected}, got #{value.inspect[0, 200]}" if rule && !rule.call(value)
         end
-        NEEDS.each { |name, other| raise ArgumentError, "#{name} needs #{other}" if options[name] && !options[other] }
+        verify_combinations!(options)
       end
+
+      def self.verify_combinations!(options)
+        NEEDS.each { |name, other| raise ArgumentError, "#{name} needs #{other}" if options[name] && !options[other] }
+        return unless options[:register_document]
+
+        OWN_DOCUMENTS.each do |name|
+          raise ArgumentError, "#{name} does not work with register_document" if options[name]
+        end
+      end
+      private_class_method :verify_combinations!
     end
   end
 end

@@ -72,6 +72,21 @@ RSpec.describe GraphQL::Transport::PersistedDocuments do
     expect { app(persisted_documents_only: true) }.to raise_error(ArgumentError, /needs persisted_documents/)
   end
 
+  it "keeps a document that comes with its SHA-256" do
+    store = {}
+    options = { persisted_documents: store, register_document: ->(id, document) { store[id] = document } }
+    apollo = { persistedQuery: { version: 1, sha256Hash: hash } }
+    expect(post({ extensions: apollo }, **options).last).to eq(not_found)
+    expect(post({ query: "{ viewer }" }, **options)).to eq(viewer)
+    expect(post({ query: "{ ping }", extensions: apollo }, **options).last).to eq({ "data" => { "ping" => "pong" } })
+    expect(store).to be_empty
+
+    expect(post({ query: "{ viewer }", extensions: apollo }, **options)).to eq(viewer)
+    expect(store).to eq({ hash => "{ viewer }" })
+    expect(post({ extensions: apollo }, **options)).to eq(viewer)
+    expect(post({ query: "{ viewer }", extensions: apollo })).to eq(viewer)
+  end
+
   describe "validate_persisted_once" do
     let(:schema) do
       admin_field = Class.new(GraphQL::Schema::Field) { def visible?(context) = super && context.fetch(:admin) }

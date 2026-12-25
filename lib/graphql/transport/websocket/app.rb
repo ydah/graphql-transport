@@ -11,13 +11,15 @@ module GraphQL
       Config = Data.define(
         :schema, :allowed_origins, :on_connect, :connection_init_timeout, :keepalive, :pong_timeout,
         :max_operations_per_connection, :max_message_bytes, :max_outbox, :allowed_operations, :revalidate_every,
-        :on_revalidate, :persisted_documents, :persisted_documents_only, :validate_persisted_once
+        :on_revalidate, :persisted_documents, :persisted_documents_only, :validate_persisted_once,
+        :register_document
       ) do
         def initialize(
           schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} }, connection_init_timeout: 3,
           keepalive: 25, pong_timeout: 10, max_operations_per_connection: 100, max_message_bytes: 64 * 1024,
           max_outbox: 1000, allowed_operations: Execution::OPERATION_TYPES, revalidate_every: nil, on_revalidate: nil,
-          persisted_documents: nil, persisted_documents_only: false, validate_persisted_once: false
+          persisted_documents: nil, persisted_documents_only: false, validate_persisted_once: false,
+          register_document: nil
         )
           super
           Options.verify!(to_h)
