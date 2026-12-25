@@ -48,7 +48,7 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 | Option | Default | Meaning |
 |---|---|---|
 | `schema:` | required | The GraphQL schema |
-| `allowed_origins:` | required | Array of allowed `Origin` values, or `:any`. A mismatching upgrade request gets HTTP 403. Requests without `Origin` (non-browser clients) are accepted |
+| `allowed_origins:` | required | Array of allowed `Origin` values, such as `https://app.example.com` without a trailing slash, or `:any`. A mismatching upgrade request gets HTTP 403. Requests without `Origin` (non-browser clients) are accepted |
 | `on_connect:` | `->(_payload, _request) { {} }` | Called with the `connection_init` payload and the upgrade request (`Rack::Request`). Return a Hash to use as the base context of every operation on the connection, or `false`/`nil` to close with 4403 |
 | `connection_init_timeout:` | `3` | Seconds to wait for `connection_init` before closing with 4408 |
 | `keepalive:` | `25` | Seconds between server `ping` messages after `connection_ack`; `0` disables |

@@ -32,10 +32,6 @@ module GraphQL
         document = Executor.wrap { config.persisted_documents[id] }
         document ? payload.merge("query" => document) : [nil, NOT_FOUND]
       end
-
-      def self.verify!(documents, only)
-        raise ArgumentError, "persisted_documents_only needs persisted_documents" if only && !documents
-      end
     end
   end
 end

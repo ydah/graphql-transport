@@ -19,10 +19,8 @@ module GraphQL
           max_outbox: 1000, allowed_operations: Execution::OPERATION_TYPES, revalidate_every: nil, on_revalidate: nil,
           persisted_documents: nil, persisted_documents_only: false
         )
-          PersistedDocuments.verify!(persisted_documents, persisted_documents_only)
-          raise ArgumentError, "revalidate_every needs on_revalidate" if revalidate_every && !on_revalidate
-
           super
+          Options.verify!(to_h)
         end
       end
 

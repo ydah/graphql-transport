@@ -29,6 +29,8 @@
 
 ### Fixed
 
+- `allowed_origins:` given as a String allowed every origin that is a part of it. `"https://app.example.com"` let in `https://app.example.co`. The endpoints now refuse anything but an array of origins or `:any`
+- Wrong values of the other options, such as `keepalive: "25"` or `allowed_operations: ["query"]`, raise an `ArgumentError` when the endpoint is built. They used to fail at a request, or to refuse every operation
 - A WebSocket that breaks off within a frame, or while the server is writing, no longer logs a `NoMethodError`
 - A request whose body the client cut off, or sent in damaged chunks, is answered with 400. It raised an error, which the server logged
 - The first `trigger` after the server or a firewall closed the idle connection of the Redis or PostgreSQL broker raised an error and lost the event
