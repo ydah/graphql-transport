@@ -140,9 +140,15 @@ GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
 )
 ```
 
-It passes every audit of the [graphql-http](https://github.com/graphql/graphql-http) package. A `POST` takes a JSON body. A `GET` takes `query`, `operationName` and `variables` parameters, and a mutation in a `GET` gets 405. A client whose `Accept` names `application/graphql-response+json` gets status 400 when the operation did not run, for example because of a validation error; any other client gets `application/json` and status 200. Batched operations are not supported.
+It passes every audit of the [graphql-http](https://github.com/graphql/graphql-http) package. A `POST` takes a JSON body. A `GET` takes `query`, `operationName` and `variables` parameters, and a mutation in a `GET` gets 405. A client whose `Accept` names `application/graphql-response+json` gets status 400 when the operation did not run, for example because of a validation error; any other client gets `application/json` and status 200.
 
-The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes:` (a larger body gets 413), `max_upload_bytes:` (see below) and `allowed_operations:` (default `%i[query mutation]`; it cannot include `:subscription`). As with SSE, the endpoint does not send CORS headers. This endpoint alone does not need Falcon.
+The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes:` (a larger body gets 413), `max_upload_bytes:` and `max_batch_size:` (see below) and `allowed_operations:` (default `%i[query mutation]`; it cannot include `:subscription`). As with SSE, the endpoint does not send CORS headers. This endpoint alone does not need Falcon.
+
+#### Batches
+
+Set `max_batch_size:` to accept an array of up to that many operations in one request, as Apollo Client's `BatchHttpLink` sends them. The response is the array of their responses, in the same order and with status 200. It is `nil` by default, which refuses arrays with 400.
+
+The operations run together with graphql-ruby's `multiplex`: they share a dataloader, so a record that several of them select is loaded once, and the schema's `max_complexity` limits their sum. `on_connect` runs once, and each operation gets a copy of its Hash. If you limit how often a client may call something, such as a login, count operations and not requests. An operation with files cannot be in a batch.
 
 #### File uploads
 
@@ -212,6 +218,7 @@ When ActiveSupport::Notifications is loaded, these events are published:
 |---|---|
 | `connect.graphql_transport` | `transport` (`:websocket` or `:sse`), `accepted` |
 | `operation.graphql_transport` | `operation_name`, `operation_type` |
+| `batch.graphql_transport` | `operations`, an array of `{ operation_name:, operation_type: }`, in place of an `operation` event for each. Those that were refused before they ran are not in it |
 | `deliver.graphql_transport` | `topic`, `count` (subscribers delivered to) |
 | `disconnect.graphql_transport` | `transport`, `duration`, and for a WebSocket `code` (the close code the server sent, `nil` when the client closed), for SSE `reason` (why the server cut the response off, such as `the client reads too slowly`, otherwise `nil`) |
 | `broker.graphql_transport` | `event: :reconnect` |

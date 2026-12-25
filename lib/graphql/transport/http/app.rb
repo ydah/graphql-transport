@@ -5,7 +5,8 @@ require "rack"
 
 module GraphQL
   module Transport
-    # GraphQL over HTTP: one request runs one query or mutation and gets one JSON response. Needs no Async reactor.
+    # GraphQL over HTTP: one request runs a query or mutation, or a batch of them, and gets one JSON response. Needs no
+    # Async reactor.
     module HTTP
       JSON_TYPE = "application/json"
       RESPONSE_TYPE = "application/graphql-response+json"
@@ -14,10 +15,11 @@ module GraphQL
       PREFLIGHT_HEADERS = %w[HTTP_GRAPHQL_REQUIRE_PREFLIGHT HTTP_APOLLO_REQUIRE_PREFLIGHT].freeze
 
       Config = Data.define(:schema, :allowed_origins, :on_connect, :max_message_bytes, :max_upload_bytes,
-                           :allowed_operations, :persisted_documents, :persisted_documents_only) do
+                           :max_batch_size, :allowed_operations, :persisted_documents, :persisted_documents_only) do
         def initialize(schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} },
-                       max_message_bytes: 64 * 1024, max_upload_bytes: nil, allowed_operations: %i[query mutation],
-                       persisted_documents: nil, persisted_documents_only: false)
+                       max_message_bytes: 64 * 1024, max_upload_bytes: nil, max_batch_size: nil,
+                       allowed_operations: %i[query mutation], persisted_documents: nil,
+                       persisted_documents_only: false)
           super
           Options.verify!(to_h)
           raise ArgumentError, "subscriptions need a WebSocket or SSE" if allowed_operations.include?(:subscription)
@@ -47,9 +49,24 @@ module GraphQL
           with_payload(request) do |payload|
             next respond(type, 400, error("Invalid GraphQL request")) unless payload
 
+            batch = payload.is_a?(Array)
+            if batch && payload.size > @config.max_batch_size
+              next respond(type, 400, error("At most #{@config.max_batch_size} operations per request"))
+            end
+
             context = @config.on_connect.call(nil, request) or next text_response(403, "Forbidden")
-            execute(request, type, payload, context)
+            next execute(request, type, payload, context) unless batch
+
+            allowed = allowed_operations(request)
+            respond(type, 200, Execution.run_all(@config, payload, context: context, allowed: allowed))
           end
+        end
+
+        # Some clients, such as Apollo's BatchHttpLink, send the operations of a short time as one array.
+        def request?(payload)
+          return super unless @config.max_batch_size && payload.is_a?(Array)
+
+          payload.any? && payload.all? { |operation| super(operation) }
         end
 
         def not_acceptable = text_response(406, "Only #{RESPONSE_TYPE} and #{JSON_TYPE} are available")

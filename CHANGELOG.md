@@ -4,6 +4,7 @@
 
 - `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol, and with `single_connection: true` in its single connection mode
 - `GraphQL::Transport::HTTP::App`, GraphQL over HTTP for queries and mutations, and with `max_upload_bytes:` for file uploads
+- `max_batch_size:` of `GraphQL::Transport::HTTP::App` accepts several operations in one request, as Apollo Client's `BatchHttpLink` sends them
 - `GraphQL::Transport::Broker::PostgreSQL`, a broker on `LISTEN` and `NOTIFY`
 - `persisted_documents:` runs operations that a client names by an id or SHA-256, and `persisted_documents_only: true` refuses all others
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked

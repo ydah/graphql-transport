@@ -24,26 +24,57 @@ module GraphQL
       # Returns the response Hash. Without "data" the operation did not run.
       # Yields the type of an operation that is not allowed, for an answer other than an error.
       def self.run(config, payload, context:, allowed:)
-        payload, error = PersistedDocuments.load(config, payload)
-        return { "errors" => [error] } if error
-
-        type = disallowed_type(config.schema, payload, allowed)
-        return (yield type if block_given?) || not_allowed(type) if type
+        payload, refusal, type = check(config, payload, allowed)
+        return (yield type if type && block_given?) || refusal if refusal
 
         execute(config.schema, payload, context)
       end
 
+      # Runs the operations of one request together, so that they share a dataloader. Returns their responses in order.
+      def self.run_all(config, payloads, context:, allowed:)
+        checked = payloads.map { |payload| check(config, payload, allowed) }
+        accepted = checked.filter_map { |payload, refusal| payload unless refusal }
+        responses = accepted.empty? ? [] : execute_all(config.schema, accepted, context)
+        checked.map { |_, refusal| refusal || responses.shift }
+      end
+
+      # Returns the payload with its query. If the operation cannot run, also the response, and the type if that is why.
+      def self.check(config, payload, allowed)
+        payload, error = PersistedDocuments.load(config, payload)
+        return nil, { "errors" => [error] } if error
+
+        type = disallowed_type(config.schema, payload, allowed)
+        [payload, (not_allowed(type) if type), type]
+      end
+      private_class_method :check
+
       def self.execute(schema, payload, context)
         Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
-          result = Executor.wrap do
-            schema.execute(payload["query"], variables: payload["variables"],
-                                             operation_name: payload["operationName"], context: context)
-          end
+          result = Executor.wrap { schema.execute(**options(payload, context)) }
           event[:operation_type] = result.query.selected_operation&.operation_type
           result.to_h
         end
       end
       private_class_method :execute
+
+      def self.execute_all(schema, payloads, context)
+        Instrumentation.instrument("batch") do |event|
+          queries = payloads.map { |payload| options(payload, context.dup) }
+          results = Executor.wrap { schema.multiplex(queries, context: context.dup) }
+          event[:operations] = results.map do |result|
+            query = result.query
+            { operation_name: query.operation_name, operation_type: query.selected_operation&.operation_type }
+          end
+          results.map(&:to_h)
+        end
+      end
+      private_class_method :execute_all
+
+      def self.options(payload, context)
+        { query: payload["query"], variables: payload["variables"], operation_name: payload["operationName"],
+          context: context }
+      end
+      private_class_method :options
 
       def self.not_allowed(type) = { "errors" => [{ "message" => "#{type} operations are not allowed" }] }
 
