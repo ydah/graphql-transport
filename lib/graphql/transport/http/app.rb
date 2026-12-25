@@ -18,10 +18,9 @@ module GraphQL
         def initialize(schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} },
                        max_message_bytes: 64 * 1024, max_upload_bytes: nil, allowed_operations: %i[query mutation],
                        persisted_documents: nil, persisted_documents_only: false)
-          PersistedDocuments.verify!(persisted_documents, persisted_documents_only)
-          raise ArgumentError, "subscriptions need a WebSocket or SSE" if allowed_operations.include?(:subscription)
-
           super
+          Options.verify!(to_h)
+          raise ArgumentError, "subscriptions need a WebSocket or SSE" if allowed_operations.include?(:subscription)
         end
       end
 
