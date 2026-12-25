@@ -38,7 +38,8 @@ module GraphQL
 
       def write_subscription(query, events)
         transport = query.context[:transport] or
-          raise GraphQL::Error, "GraphQL::Transport::Subscriptions needs context[:transport] from a transport session"
+          raise GraphQL::Error, "GraphQL::Transport::Subscriptions needs context[:transport] from a transport " \
+                                "session. In a test, use GraphQL::Transport::Testing.subscribe"
         subscription_id = query.context[:subscription_id] ||= build_id
         return unless transport[:session].bind_subscription(transport[:operation_id], subscription_id)
 

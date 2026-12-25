@@ -225,6 +225,24 @@ GraphQL::Transport.stats
 
 `connections` counts WebSockets and SSE responses, `topics` counts the topics with at least one subscriber, and `max_outbox_size` is the number of messages waiting on the connection where most are waiting. Compare it with `max_outbox:`.
 
+### Testing subscriptions
+
+`GraphQL::Transport::Testing.subscribe` runs a subscription without a server, and collects what the client would receive while its block runs:
+
+```ruby
+require "graphql/transport/testing"
+
+query = "subscription($id: ID!) { postUpdated(id: $id) { post { title } } }"
+GraphQL::Transport::Testing.subscribe(AppSchema, query, variables: { id: post.id }, context: { current_user: user }) do |client|
+  AppSchema.subscriptions.trigger(:post_updated, { id: post.id }, post)
+  expect(client.results.last).to eq("data" => { "postUpdated" => { "post" => { "title" => "Hello" } } })
+end
+```
+
+`context:` is what `on_connect` would return. `results` starts with the answer to the subscription itself if its `subscribe` method returns one, or with the errors that kept it from starting. `completed?` tells whether the server ended the subscription. Nest the calls to test several clients. An error raised while an update is built is logged, as on a server, and adds no result.
+
+The schema needs the in-memory broker in the test environment, for example with `broker: Rails.env.test? ? GraphQL::Transport::Broker::Memory.new : GraphQL::Transport::Broker::Redis.new(url: ENV.fetch("REDIS_URL"))`. Do not request the SSE endpoint in a Rails integration test: its response does not end, so the test does not either. Queries and mutations over `GraphQL::Transport::HTTP::App` work there.
+
 ## Supported versions
 
 | Dependency | Versions |
