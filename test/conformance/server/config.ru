@@ -4,10 +4,17 @@ require_relative "schema"
 
 ALLOWED_ORIGIN = "http://allowed.example"
 
+# A line in the server's output, which tells what a server did while it stopped. The sleep stands for a database.
+log_disconnect = lambda do |context|
+  sleep 0.05
+  $stdout.syswrite("disconnected #{context[:user]}\n")
+end
+
 app = GraphQL::Transport::WebSocket::App.new(
   schema: TestApp::Schema,
   allowed_origins: [ALLOWED_ORIGIN],
   connection_init_timeout: 5,
+  on_disconnect: log_disconnect,
   on_connect: lambda { |payload, _request|
     payload&.dig("reject") ? false : { user: payload&.dig("user") || "anonymous" }
   }
@@ -15,6 +22,7 @@ app = GraphQL::Transport::WebSocket::App.new(
 
 sse = GraphQL::Transport::SSE::App.new(
   schema: TestApp::Schema,
+  on_disconnect: log_disconnect,
   allowed_origins: [ALLOWED_ORIGIN],
   keepalive: 1,
   on_connect: lambda { |_payload, request|

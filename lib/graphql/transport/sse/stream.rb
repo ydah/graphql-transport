@@ -91,6 +91,7 @@ module GraphQL
           duration = now - (@started_at or return)
           @started_at = nil
           Instrumentation.instrument("disconnect", { transport: :sse, duration: duration, reason: @aborted })
+          Execution.disconnect(@config, @context)
         end
 
         def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)

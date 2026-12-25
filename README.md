@@ -63,6 +63,7 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 | `schema:` | required | The GraphQL schema |
 | `allowed_origins:` | required | Array of allowed `Origin` values, such as `https://app.example.com` without a trailing slash, or `:any`. A mismatching upgrade request gets HTTP 403. Requests without `Origin` (non-browser clients) are accepted |
 | `on_connect:` | `->(_payload, _request) { {} }` | Called with the `connection_init` payload and the upgrade request (`Rack::Request`). Return a Hash to use as the base context of every operation on the connection, or `false`/`nil` to close with 4403 |
+| `on_disconnect:` | `nil` | Called once with the Hash that `on_connect` returned, when the connection has ended; see [Knowing who is connected](#knowing-who-is-connected) |
 | `connection_init_timeout:` | `3` | Seconds to wait for `connection_init` before closing with 4408 |
 | `keepalive:` | `25` | Seconds between server `ping` messages after `connection_ack`; `0` disables |
 | `pong_timeout:` | `10` | Seconds to wait for `pong` after a server `ping` before closing with 4408; `0` disables |
@@ -127,7 +128,7 @@ If you cannot, pass `single_connection: true` to also serve clients created with
 
 Requests are a `POST` with a JSON body, or a `GET` with `query`, `operationName` and `variables` parameters, which cannot run a mutation. Both need `Accept: text/event-stream`. The endpoint checks `Origin` but does not send CORS headers; add them with a middleware such as rack-cors for pages of other origins.
 
-The options `schema:`, `allowed_origins:`, `on_connect:` and `allowed_operations:` work as above, and these differ:
+The options `schema:`, `allowed_origins:`, `on_connect:`, `on_disconnect:` and `allowed_operations:` work as above, and these differ:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -277,6 +278,22 @@ const client = createClient({
 ```
 
 `refetch` is yours to write. The client subscribes again by itself, and still stops at the close codes that it treats as fatal, such as 4401 and 4500. `graphql-sse` retries when the server cannot be reached without any option, 5 times unless you set `retryAttempts:`. It has no check for a connection that died without a sign.
+
+### Knowing who is connected
+
+`on_disconnect:` is the counterpart of `on_connect:`, for example to show who is online:
+
+```ruby
+on_connect: ->(payload, _request) {
+  user = User.find_by_api_token(payload&.dig("token")) or next false
+  user.connections.create!.then { |connection| { current_user: user, connection: connection } }
+},
+on_disconnect: ->(context) { context[:connection].destroy! },
+```
+
+It gets the same Hash, once for each WebSocket or SSE response that `on_connect` accepted, whether the client closed it, lost it, or the server did. A client that vanished without a sign counts as connected until the server notices, over a WebSocket after up to `keepalive` + `pong_timeout` seconds. An error that it raises is logged. A process that is killed calls nothing, and Falcon kills its workers 1 second after asking them to stop, so also remove entries that are older than your clients stay connected.
+
+Over SSE, every operation is a connection, and with `single_connection: true` `on_connect` also runs for each operation while `on_disconnect` runs once for the stream, with the Hash of its reservation. `GraphQL::Transport::HTTP::App` does not have the option.
 
 ### Instrumentation
 
