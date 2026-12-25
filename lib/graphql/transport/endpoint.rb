@@ -43,8 +43,10 @@ module GraphQL
         end
 
         payload = parse(request, body)
-        yield (payload if Execution.request?(payload))
+        yield (payload if request?(payload))
       end
+
+      def request?(payload) = Execution.request?(payload)
 
       # A GET must not change anything, so it cannot run a mutation.
       def allowed_operations(request) = @config.allowed_operations - (request.get? ? %i[mutation] : [])

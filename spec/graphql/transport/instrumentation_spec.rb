@@ -30,6 +30,18 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
     )
   end
 
+  it "publishes one event for the operations of a batch" do
+    app = GraphQL::Transport::HTTP::App.new(schema: TestApp::Schema, allowed_origins: :any, max_batch_size: 2)
+    batch = [{ query: "query A { ping }" }, { query: "{ nope" }]
+    events = capture do
+      app.call(Rack::MockRequest.env_for("/", method: "POST", input: JSON.generate(batch),
+                                              "CONTENT_TYPE" => "application/json"))
+    end
+    expect(events).to eq([["batch.graphql_transport",
+                           { operations: [{ operation_name: "A", operation_type: "query" },
+                                          { operation_name: nil, operation_type: nil }] }]])
+  end
+
   describe "with SSE" do
     def sse(accepted: true, **)
       GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: :any,

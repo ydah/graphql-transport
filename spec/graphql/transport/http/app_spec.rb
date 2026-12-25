@@ -88,6 +88,64 @@ RSpec.describe GraphQL::Transport::HTTP::App do
     end
   end
 
+  describe "max_batch_size:" do
+    ping = { query: "{ ping }" }
+
+    it "answers an array of operations with their responses in order, whatever became of each" do
+      failed = ->(message) { { "errors" => [a_hash_including("message" => message)] } }
+      viewer = { "data" => { "viewer" => "alice" } }
+      cases = [
+        [{ query: "query($t: String) { ping }", variables: {} }, failed.call(/\$t/)],
+        [{ query: "{ nope }" }, failed.call(/nope/)],
+        [{ query: "{ viewer }" }, viewer],
+        [{ query: "subscription { postUpdated(id: 1) { post { id } } }" }, failed.call(/subscription.*not allowed/)],
+        [{ documentId: "unknown" }, failed.call("PersistedQueryNotFound")],
+        [{ query: "query A { ping } query B { viewer }", operationName: "B" }, viewer],
+        [{ query: 'mutation { echo(text: "a") }' }, { "data" => { "echo" => "a" } }]
+      ]
+      status, headers, = response = post(cases.map(&:first), { "HTTP_ACCEPT" => response_type },
+                                         max_batch_size: 7, persisted_documents: {})
+      expect([status, headers["content-type"]]).to eq([200, "#{response_type}; charset=utf-8"])
+      expect(json(response)).to match(cases.map(&:last))
+      expect(json(post([cases[3].first], max_batch_size: 1))).to match([cases[3].last])
+    end
+
+    it "refuses more operations than that, an array with anything else in it, and by default every array" do
+      expect(json(post([ping] * 3, max_batch_size: 2))).to eq(
+        { "errors" => [{ "message" => "At most 2 operations per request" }] }
+      )
+      expect([[ping] * 3, [], [ping, 1], [[ping]], [ping, {}]].map { |batch| post(batch, max_batch_size: 2).first })
+        .to all(eq(400))
+      expect([post([ping]).first, post([ping], max_batch_size: 1).first]).to eq([400, 200])
+      expect(post([ping], on_connect: ->(*) { false }, max_batch_size: 1).first).to eq(403)
+    end
+
+    it "loads what the operations share once, and gives each a context of its own" do
+      fetches = []
+      source = Class.new(GraphQL::Dataloader::Source) do
+        define_method(:fetch) { |ids| ids.each { |id| fetches << id } }
+      end
+      query_type = Class.new(GraphQL::Schema::Object) do
+        graphql_name "Query"
+        field :item, Integer, resolve_legacy_instance_method: true do
+          argument :id, Integer
+        end
+        field :calls, Integer, resolve_legacy_instance_method: true
+        define_method(:item) { |id:| dataloader.with(source).load(id) }
+        define_method(:calls) { context[:calls] = context[:calls].to_i + 1 }
+      end
+      schema = Class.new(TestApp::Schema) do
+        query query_type
+        use GraphQL::Dataloader
+      end
+      batch = [{ query: "{ item(id: 1) calls }" }, { query: "{ item(id: 2) calls }" },
+               { query: "{ item(id: 1) calls }" }]
+      expect(json(post(batch, schema: schema, max_batch_size: 3)))
+        .to eq([1, 2, 1].map { |item| { "data" => { "item" => item, "calls" => 1 } } })
+      expect(fetches).to eq([1, 2])
+    end
+  end
+
   it "does not take subscriptions" do
     expect { app(allowed_operations: %i[query subscription]) }.to raise_error(ArgumentError, /WebSocket or SSE/)
   end

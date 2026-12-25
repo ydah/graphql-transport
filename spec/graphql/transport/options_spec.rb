@@ -37,7 +37,7 @@ RSpec.describe GraphQL::Transport::Options do
       message = "#{name} must be a number, got #{value.inspect}"
       expect { build(apps[0], name => value) }.to raise_error(ArgumentError, message)
     end
-    { revalidate_every: 0, max_upload_bytes: 2 }.each do |name, app|
+    { revalidate_every: 0, max_upload_bytes: 2, max_batch_size: 2 }.each do |name, app|
       message = "#{name} must be a number or nil, got \"5\""
       expect { build(apps[app], name => "5") }.to raise_error(ArgumentError, message)
     end

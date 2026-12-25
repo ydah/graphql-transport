@@ -30,6 +30,7 @@ module GraphQL
         max_message_bytes: ["a number", NUMBER],
         max_outbox: ["a number", NUMBER],
         max_upload_bytes: ["a number or nil", OPTIONAL_NUMBER],
+        max_batch_size: ["a number or nil", OPTIONAL_NUMBER],
         revalidate_every: ["a number or nil", OPTIONAL_NUMBER]
       }.freeze
       NEEDS = { persisted_documents_only: :persisted_documents, revalidate_every: :on_revalidate }.freeze
