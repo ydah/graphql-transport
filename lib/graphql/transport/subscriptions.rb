@@ -20,15 +20,16 @@ module GraphQL
       # process gets a turn, including the tasks that send the results.
       TIME_SLICE = 0.005
       DATALOADER = :__graphql_transport_dataloader
-      private_constant :DATALOADER
+      # graphql-ruby ignores options that it does not know.
+      INHERITED_OPTIONS = GraphQL::Subscriptions.instance_method(:initialize).parameters.map(&:last).freeze
+      private_constant :DATALOADER, :INHERITED_OPTIONS
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
                "Active Job, require \"global_id/railtie\" in config/application.rb"
 
       # concurrency is how many subscribers' results of one event run at the same time. With shared_dataloader, a result
       # finds in the dataloader what those before it loaded for the same event.
       def initialize(broker: Broker::Memory.new, concurrency: 1, shared_dataloader: false, **rest)
-        raise ArgumentError, "concurrency must be at least 1" unless concurrency.positive?
-
+        verify!(broker, concurrency, rest.keys - INHERITED_OPTIONS)
         super(**rest)
         @broker = broker
         @concurrency = concurrency
@@ -80,6 +81,17 @@ module GraphQL
       end
 
       private
+
+      def verify!(broker, concurrency, unknown)
+        raise ArgumentError, "unknown options: #{unknown.join(", ")}" if unknown.any?
+        unless concurrency.is_a?(Integer) && concurrency.positive?
+          raise ArgumentError, "concurrency must be an Integer of at least 1, got #{concurrency.inspect}"
+        end
+        return if %i[publish subscribe unsubscribe].all? { |name| broker.respond_to?(name) }
+
+        raise ArgumentError, "broker must be a broker such as GraphQL::Transport::Broker::Redis.new(url: ...), " \
+                             "got #{broker.class}"
+      end
 
       # An object that Serialize does not know turns into the text "#<Post:0x...>" without an error.
       def find_opaque(object)

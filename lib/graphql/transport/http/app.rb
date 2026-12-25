@@ -54,7 +54,7 @@ module GraphQL
               next respond(type, 400, error("At most #{@config.max_batch_size} operations per request"))
             end
 
-            context = @config.on_connect.call(nil, request) or next text_response(403, "Forbidden")
+            context = Execution.connect(@config, nil, request) or next text_response(403, "Forbidden")
             next execute(request, type, payload, context) unless batch
 
             allowed = allowed_operations(request)
@@ -94,7 +94,7 @@ module GraphQL
 
         # on_connect runs before the files are read, so that only clients it accepts can send large requests.
         def upload(request, type)
-          context = @config.on_connect.call(nil, request) or return text_response(403, "Forbidden")
+          context = Execution.connect(@config, nil, request) or return text_response(403, "Forbidden")
           files = []
           begin
             payload = Multipart.parse(request, files, max_upload_bytes: @config.max_upload_bytes,

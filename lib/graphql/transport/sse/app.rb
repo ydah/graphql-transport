@@ -27,7 +27,7 @@ module GraphQL
 
       def self.connect(config, request)
         Instrumentation.instrument("connect", { transport: :sse }) do |event|
-          config.on_connect.call(nil, request).tap { |result| event[:accepted] = result ? true : false }
+          Execution.connect(config, nil, request).tap { |result| event[:accepted] = result ? true : false }
         end
       end
 

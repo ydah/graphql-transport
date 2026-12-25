@@ -42,7 +42,71 @@ RSpec.describe GraphQL::Transport::Options do
       expect { build(apps[app], name => "5") }.to raise_error(ArgumentError, message)
     end
     options = { revalidate_every: 5, on_revalidate: true }
-    expect { build(apps[1], **options) }.to raise_error(ArgumentError, "on_revalidate must be callable, got true")
+    expect do
+      build(apps[1], **options)
+    end.to raise_error(ArgumentError, "on_revalidate must be callable with the context, got true")
     expect(build(apps[0], keepalive: 0, pong_timeout: 0.5, revalidate_every: nil)).to respond_to(:call)
+  end
+
+  it "refuses callbacks that take another number of arguments, and takes every callable that fits" do
+    fixed = Class.new { def call(payload, request) = { payload: payload, request: request } }.new
+    [->(_payload) { {} }, -> { {} }, ->(_a, _b, _c) { {} }].each do |on_connect|
+      expect { build(apps[2], on_connect: on_connect) }
+        .to raise_error(ArgumentError, /\Aon_connect must be callable with the payload and the request/)
+    end
+    [->(*) { {} }, ->(_a, _b = 1) { {} }, proc { {} }, fixed, fixed.method(:call)].each do |on_connect|
+      expect(build(apps[2], on_connect: on_connect)).to respond_to(:call)
+    end
+    expect { build(apps[0], revalidate_every: 5, on_revalidate: -> {}) }
+      .to raise_error(ArgumentError, /\Aon_revalidate must be callable with the context/)
+  end
+
+  it "refuses documents that no id would find" do
+    ["persisted.json", Pathname("persisted.json"), ["{ ping }"], { a: "{ ping }" }, { "sha256:a" => "{ ping }" }]
+      .each do |documents|
+        expect { build(apps[2], persisted_documents: documents) }
+          .to raise_error(ArgumentError, /\Apersisted_documents must be a Hash of documents by id/)
+      end
+    [{ "a" => "{ ping }" }, {}, ->(_id) {}, nil].each do |documents|
+      expect(build(apps[2], persisted_documents: documents)).to respond_to(:call)
+    end
+  end
+
+  it "refuses wrong options of the subscriptions" do
+    {
+      { shared_dataloaders: true } => /unknown options: shared_dataloaders/, { broker: nil } => /broker must be/,
+      { broker: "redis://localhost" } => /broker must be .*, got String/, { concurrency: 0 } => /concurrency must be/,
+      { concurrency: "2" } => /concurrency must be an Integer of at least 1, got "2"/
+    }.each do |options, message|
+      expect { Class.new(GraphQL::Schema) { use GraphQL::Transport::Subscriptions, **options } }
+        .to raise_error(ArgumentError, message)
+    end
+    options = { validate_update: false, broadcast: true, default_broadcastable: true }
+    schema = Class.new(GraphQL::Schema) { use GraphQL::Transport::Subscriptions, **options }
+    expect(schema.subscriptions).to be_a(GraphQL::Transport::Subscriptions)
+  end
+
+  describe "a mistake that shows at a request" do
+    def run(query, schema: TestApp::Schema, **)
+      config = GraphQL::Transport::WebSocket::Config.new(schema: schema, allowed_origins: [], **)
+      context = GraphQL::Transport::Execution.connect(config, nil, nil)
+      GraphQL::Transport::Execution.run(config, { "query" => query }, context: context,
+                                                                      allowed: config.allowed_operations)
+    end
+
+    it "names on_connect when it returns something else than a Hash" do
+      expect { run("{ ping }", on_connect: ->(*) { true }) }
+        .to raise_error(GraphQL::Error, /on_connect must return a Hash.*, got TrueClass/)
+    end
+
+    it "names the plugin that a schema with subscriptions lacks" do
+      schema = Class.new(GraphQL::Schema) do
+        query TestApp::QueryType
+        subscription TestApp::SubscriptionType
+      end
+      expect { run("subscription { greeted { greeting } }", schema: schema) }
+        .to raise_error(GraphQL::Error, /needs `use GraphQL::Transport::Subscriptions`/)
+      expect(run("query subscription { ping }", schema: schema)).to eq({ "data" => { "ping" => "pong" } })
+    end
   end
 end
