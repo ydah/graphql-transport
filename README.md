@@ -225,6 +225,8 @@ GraphQL::Transport.stats
 
 `connections` counts WebSockets and SSE responses, `topics` counts the topics with at least one subscriber, and `max_outbox_size` is the number of messages waiting on the connection where most are waiting. Compare it with `max_outbox:`.
 
+To plan memory: with 5,000 idle subscriptions, each on a connection of its own, a process grew by 225 KB per WebSocket and 99 KB per SSE response (Ruby 4.0 on macOS). It does not shrink when they close, but the next connections reuse the memory.
+
 ### Testing subscriptions
 
 `GraphQL::Transport::Testing.subscribe` runs a subscription without a server, and collects what the client would receive while its block runs:
