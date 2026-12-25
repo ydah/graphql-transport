@@ -19,16 +19,20 @@ module GraphQL
       # Seconds that the subscribers of an event, each with a result of its own, may take before everything else in the
       # process gets a turn, including the tasks that send the results.
       TIME_SLICE = 0.005
+      DATALOADER = :__graphql_transport_dataloader
+      private_constant :DATALOADER
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
                "Active Job, require \"global_id/railtie\" in config/application.rb"
 
-      # concurrency is how many subscribers' results of one event run at the same time.
-      def initialize(broker: Broker::Memory.new, concurrency: 1, **rest)
+      # concurrency is how many subscribers' results of one event run at the same time. With shared_dataloader, a result
+      # finds in the dataloader what those before it loaded for the same event.
+      def initialize(broker: Broker::Memory.new, concurrency: 1, shared_dataloader: false, **rest)
         raise ArgumentError, "concurrency must be at least 1" unless concurrency.positive?
 
         super(**rest)
         @broker = broker
         @concurrency = concurrency
+        @shared_dataloader = shared_dataloader
         @queries = {} # subscription id => GraphQL::Query
         @events = {} # topic => { fingerprint => { event => true } }, so that removing one takes constant time
         Stats.track(self)
@@ -59,10 +63,11 @@ module GraphQL
 
       def read_subscription(subscription_id)
         query = @queries[subscription_id] or return
+        dataloader = Fiber[DATALOADER]
         {
           query_string: query.query_string,
           variables: query.provided_variables,
-          context: query.context.to_h,
+          context: dataloader ? query.context.to_h.merge(dataloader: dataloader) : query.context.to_h,
           operation_name: query.operation_name
         }
       end
@@ -113,11 +118,23 @@ module GraphQL
       def handle_event(topic, payload)
         by_fingerprint = @events[topic] or return
         object = GraphQL::Subscriptions::Serialize.load(payload)
+        dataloaders = []
         Instrumentation.instrument("deliver", { topic: topic }) do |event|
           event[:count] = run_updates(by_fingerprint.values) do |events|
-            Executor.wrap { deliver_once(events.keys, object) }
+            with_dataloader(dataloaders) { Executor.wrap { deliver_once(events.keys, object) } }
           end
         end
+      end
+
+      # Results that run at the same time cannot use the same dataloader, so each takes an idle one.
+      def with_dataloader(idle)
+        return yield unless @shared_dataloader
+
+        Fiber[DATALOADER] = idle.pop || @schema.dataloader_class.new
+        yield
+      ensure
+        idle << Fiber[DATALOADER] if Fiber[DATALOADER]
+        Fiber[DATALOADER] = nil
       end
 
       # Returns the sum of the block's results when all have run, so that the next event cannot overtake this one.
@@ -160,6 +177,7 @@ module GraphQL
         end
         0
       rescue StandardError => e
+        Fiber[DATALOADER] = nil # it may still have the jobs of the failed result
         Console.error(self, "Failed to deliver #{events.first.topic}", e)
         0
       end

@@ -119,6 +119,79 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
   end
 
+  describe "shared_dataloader:" do
+    let(:fetches) { [] }
+
+    let(:source) do
+      fetches = self.fetches
+      Class.new(GraphQL::Dataloader::Source) do
+        define_method(:fetch) do |titles|
+          fetches.concat(titles)
+          sleep 0.01
+          titles.map(&:upcase)
+        end
+      end
+    end
+
+    def schema_with(dataloader: GraphQL::Dataloader, **options)
+      source = self.source
+      loading = Class.new(TestApp::PostUpdated) do
+        graphql_name "LoadingPostUpdated"
+        self.updates = 0
+        define_method(:update) do |id:|
+          title = self.dataloader.with(source).load(object["title"])
+          raise "broken" if title == "BAD" && context[:transport][:operation_id] == "2"
+
+          { post: { "id" => id, "title" => title } }
+        end
+      end
+      subscription_type = Class.new(GraphQL::Schema::Object) do
+        graphql_name "Subscription"
+        field :post_updated, subscription: loading
+      end
+      Class.new(GraphQL::Schema) do
+        query TestApp::QueryType
+        subscription subscription_type
+        use dataloader
+        use GraphQL::Transport::Subscriptions, **options
+      end
+    end
+
+    # The titles that each of 4 clients receives. The update "bad" fails for the second one.
+    def deliver(schema, *titles)
+      sockets = Array.new(4) { acknowledged(schema: schema) }
+      sockets.each.with_index(1) { |socket, id| subscribe_post(socket, id.to_s, "1", "post { title }") }
+      settle(*sockets)
+      titles.each { |title| schema.subscriptions.trigger(:post_updated, { id: "1" }, { "title" => title }) }
+      sockets.map.with_index(1) do |socket, id|
+        Array.new(id == 2 ? (titles - ["bad"]).size : titles.size) do
+          socket.receive.dig("payload", "data", "postUpdated", "post", "title")
+        end
+      end
+    end
+
+    it "loads a record once for the subscribers of an event, and again for the next event" do
+      expect(deliver(schema_with(shared_dataloader: true), "a", "a")).to eq([%w[A A]] * 4)
+      expect(fetches).to eq(%w[a a])
+    end
+
+    it "does not use the dataloader of a result that failed again" do
+      expect(deliver(schema_with(shared_dataloader: true), "bad", "b")).to eq([%w[BAD B], %w[B], *([%w[BAD B]] * 2)])
+      expect(fetches).to eq(%w[bad bad b])
+    end
+
+    it "gives results that are made at the same time a dataloader each" do
+      schema = schema_with(dataloader: GraphQL::Dataloader::AsyncDataloader, shared_dataloader: true, concurrency: 2)
+      expect(deliver(schema, "a")).to eq([%w[A]] * 4)
+      expect(fetches).to eq(%w[a a])
+    end
+
+    it "loads for each subscriber by default" do
+      expect(deliver(schema_with, "a")).to eq([%w[A]] * 4)
+      expect(fetches).to eq(%w[a] * 4)
+    end
+  end
+
   it "publishes from a fiber that cannot wait for the one that is publishing" do
     remote = Class.new(GraphQL::Transport::Broker::Remote) do
       def publish(_channel, payload) = exclusively(-> { sleep(0.05) && "shared #{payload}" }) { "own #{payload}" }

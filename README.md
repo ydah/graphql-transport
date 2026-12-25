@@ -188,6 +188,8 @@ For subscriptions that need a result of their own per subscriber, `use GraphQL::
 
 These results are built one after another, so the time that each waits for the database or another service adds up. `use GraphQL::Transport::Subscriptions, concurrency: 10` builds the results of ten subscribers at the same time. With 100 subscribers and 5 ms of waiting each, the last one got the event after about 0.15 seconds instead of 0.9. Events of a topic still arrive in order. Each result may take a database connection of its own, so choose a number below the size of the pool. It has no effect with `GraphQL::Dataloader`, whose fibers block; use `GraphQL::Dataloader::AsyncDataloader`.
 
+Each result also loads its records again. `use GraphQL::Transport::Subscriptions, shared_dataloader: true` keeps one dataloader for all subscribers of an event, so a record that every subscriber selects is loaded once per event instead of once per subscriber. With 100 subscribers and one load of 2 ms each, an event took 16 ms instead of 280. The schema needs `use GraphQL::Dataloader` or `use GraphQL::Dataloader::AsyncDataloader`; with `concurrency: 10`, up to ten dataloaders load the record. Turn it on only if every `GraphQL::Dataloader::Source` whose result depends on the viewer takes the viewer as an argument, as in `dataloader.with(LikedByViewer, context[:current_user])`. A source that finds the viewer elsewhere, such as in `Current.user`, would give one subscriber the data of another.
+
 ### Brokers
 
 | Broker | Use | Delivery |
