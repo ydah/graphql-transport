@@ -14,9 +14,20 @@ gem "pg"           # only for GraphQL::Transport::Broker::PostgreSQL
 
 ## Usage
 
-Install the subscriptions plugin in the schema and build the Rack endpoint:
+Define a subscription the graphql-ruby way, install the subscriptions plugin in the schema, and build the Rack endpoint:
 
 ```ruby
+class Types::PostUpdated < GraphQL::Schema::Subscription
+  argument :id, ID
+  field :post, Types::PostType
+
+  def update(id:) = { post: object } # object is what trigger was given
+end
+
+class Types::SubscriptionType < GraphQL::Schema::Object
+  field :post_updated, subscription: Types::PostUpdated
+end
+
 class AppSchema < GraphQL::Schema
   query Types::QueryType
   subscription Types::SubscriptionType
@@ -40,6 +51,8 @@ Mount it with `map("/graphql/ws") { run GRAPHQL_WS }` in `config.ru` and run the
 ```ruby
 AppSchema.subscriptions.trigger(:post_updated, { id: post.id }, post)
 ```
+
+This reaches the clients that subscribed with that `id`, for example with `subscription { postUpdated(id: "1") { post { title } } }`. Without the `update` method, graphql-ruby would look for `post` on the object itself. To decide who may subscribe, define [`authorized?`](https://graphql-ruby.org/subscriptions/subscription_classes.html) in the class.
 
 On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/graphql/ws" })`) or Apollo's `GraphQLWsLink`. The legacy `subscriptions-transport-ws` protocol (subprotocol `graphql-ws`) is not supported.
 
