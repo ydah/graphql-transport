@@ -26,6 +26,8 @@ module GraphQL
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
                "Active Job, require \"global_id/railtie\" in config/application.rb"
 
+      attr_reader :broker
+
       # concurrency is how many subscribers' results of one event run at the same time. With shared_dataloader, a result
       # finds in the dataloader what those before it loaded for the same event.
       def initialize(broker: Broker::Memory.new, concurrency: 1, shared_dataloader: false, **rest)

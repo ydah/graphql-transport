@@ -15,7 +15,7 @@
 - When Rails reloads code in development, open connections close so that clients subscribe again to the new schema. They stayed open and received no more events
 - `use GraphQL::Transport::Subscriptions, concurrency: 10` builds the results of several subscribers of an event at the same time
 - `use GraphQL::Transport::Subscriptions, shared_dataloader: true` loads a record once for all subscribers of an event, instead of once for each
-- `GraphQL::Transport::Testing.subscribe`, in `graphql/transport/testing`, tests a subscription without a server
+- `GraphQL::Transport::Testing.subscribe`, in `graphql/transport/testing`, tests a subscription without a server. It says so when the schema lacks the plugin or the in-memory broker
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed

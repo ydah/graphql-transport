@@ -30,6 +30,7 @@ module GraphQL
       # Subscribes without a server, yields the Subscription, and unsubscribes after the block. Returns what the block
       # returns. The schema has to use Broker::Memory, which delivers an event before trigger returns.
       def self.subscribe(schema, query, variables: {}, operation_name: nil, context: {})
+        verify!(schema)
         subscription = Subscription.new
         response = schema.execute(
           query, variables: JSON.parse(JSON.generate(variables)), operation_name: operation_name,
@@ -41,6 +42,17 @@ module GraphQL
       ensure
         subscription&.end_on(schema)
       end
+
+      def self.verify!(schema)
+        unless schema.subscriptions.is_a?(Subscriptions)
+          raise ArgumentError, "#{schema} needs `use GraphQL::Transport::Subscriptions` to run subscriptions"
+        end
+        return if schema.subscriptions.broker.is_a?(Broker::Memory)
+
+        raise ArgumentError, "#{schema} needs `broker: GraphQL::Transport::Broker::Memory.new` in the test " \
+                             "environment, got #{schema.subscriptions.broker.class}"
+      end
+      private_class_method :verify!
     end
   end
 end
