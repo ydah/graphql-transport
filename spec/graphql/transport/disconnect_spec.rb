@@ -1,0 +1,79 @@
+# frozen_string_literal: true
+
+RSpec.describe "on_disconnect", :async do
+  include SessionHelpers
+
+  let(:gone) { [] }
+  let(:on_disconnect) { ->(context) { gone << context } }
+
+  describe "over a WebSocket" do
+    def finish = sessions.each { |socket, task| socket.disconnect && task.wait }
+
+    it "gets once what on_connect returned, whoever ends the connection" do
+      acknowledged(user: "client leaves", on_disconnect: on_disconnect)
+      subscribe(acknowledged(user: "server closes", on_disconnect: on_disconnect), "1", "{ ping")
+      sessions.last.first.send_json(type: "connection_init")
+      finish
+      expect(gone).to contain_exactly({ user: "client leaves" }, { user: "server closes" })
+    end
+
+    it "is not called for a client that was refused or never introduced itself" do
+      start(on_disconnect: on_disconnect).send_json(type: "connection_init", payload: { reject: true })
+      start(on_disconnect: on_disconnect)
+      finish
+      expect(gone).to be_empty
+    end
+
+    it "is called when the client left while on_connect ran" do
+      socket = start(on_disconnect: on_disconnect, on_connect: ->(*) { sleep(0.05) && { user: "alice" } })
+      socket.send_json(type: "connection_init")
+      finish
+      expect(gone).to eq([{ user: "alice" }])
+    end
+
+    it "logs an error, and the session still ends" do
+      acknowledged(on_disconnect: ->(_context) { raise "failed" })
+      expect(Console).to receive(:error).with(anything, an_object_having_attributes(message: "failed"))
+      finish
+      expect(GraphQL::Transport.stats[:connections]).to eq(0)
+    end
+  end
+
+  describe "over Server-Sent Events" do
+    def app(**)
+      GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: :any, on_disconnect: on_disconnect,
+                                       on_connect: ->(*) { { user: "alice" } }, **)
+    end
+
+    def env(method, path = "/", **)
+      Rack::MockRequest.env_for(path, method: method, "CONTENT_TYPE" => "application/json",
+                                      "HTTP_ACCEPT" => "text/event-stream", **)
+    end
+
+    it "is called once for a response" do
+      body = app.call(env("POST", input: JSON.generate(query: "subscription { greeted { greeting } }"))).last
+      expect(gone).to be_empty
+      2.times { body.close }
+      expect(gone).to eq([{ user: "alice" }])
+    end
+
+    it "is called once for a shared stream, and not for its operations" do
+      single = app(single_connection: true)
+      path = "/?token=#{single.call(env("PUT")).last.first}"
+      body = single.call(env("GET", path)).last
+      single.call(env("POST", path, input: JSON.generate(query: "{ ping }", extensions: { operationId: "1" })))
+      expect(gone).to be_empty
+      body.close
+      expect(gone).to eq([{ user: "alice" }])
+    end
+
+    it "may wait although the server stops the task that closes the response" do
+      waits = ->(context) { sleep(0.05) && gone.push(context) }
+      body = app(on_disconnect: waits).call(env("POST", input: JSON.generate(query: "{ ping }"))).last
+      task = Async { body.close }
+      task.stop
+      sleep 0.1
+      expect(gone).to eq([{ user: "alice" }])
+    end
+  end
+end

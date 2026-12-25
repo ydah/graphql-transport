@@ -36,6 +36,7 @@ module GraphQL
                              ->(value) { value.is_a?(Array) && (value - Execution::OPERATION_TYPES).empty? }],
         on_connect: ["callable with the payload and the request", CALLABLE_WITH[2]],
         on_revalidate: ["callable with the context", ->(value) { value.nil? || CALLABLE_WITH[1, value] }],
+        on_disconnect: ["callable with the context", ->(value) { value.nil? || CALLABLE_WITH[1, value] }],
         connection_init_timeout: ["a number", NUMBER],
         keepalive: ["a number", NUMBER],
         pong_timeout: ["a number", NUMBER],

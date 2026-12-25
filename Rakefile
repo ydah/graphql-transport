@@ -54,9 +54,10 @@ task :conformance do
     ["server shutdown", {}, 1, "shutdown"]
   ].each_with_index do |(label, env, count, dir), index|
     puts "== conformance: #{label}"
-    with_falcon(env: env, count: count, log: "tmp/conformance-#{index}.log") do |url, pid|
-      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url, "FALCON_PID" => pid.to_s), "node", "--test", "--test-force-exit",
-         "test/conformance/#{dir}/*.test.mjs")
+    log = "tmp/conformance-#{index}.log"
+    with_falcon(env: env, count: count, log: log) do |url, pid|
+      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url, "FALCON_PID" => pid.to_s, "FALCON_LOG" => log),
+         "node", "--test", "--test-force-exit", "test/conformance/#{dir}/*.test.mjs")
     end
   end
 end

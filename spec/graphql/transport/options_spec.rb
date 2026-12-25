@@ -59,6 +59,8 @@ RSpec.describe GraphQL::Transport::Options do
     end
     expect { build(apps[0], revalidate_every: 5, on_revalidate: -> {}) }
       .to raise_error(ArgumentError, /\Aon_revalidate must be callable with the context/)
+    expect { build(apps[1], on_disconnect: -> {}) }
+      .to raise_error(ArgumentError, /\Aon_disconnect must be callable with the context/)
   end
 
   it "refuses documents that no id would find" do

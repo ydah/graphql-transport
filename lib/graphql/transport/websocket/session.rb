@@ -75,6 +75,7 @@ module GraphQL
           @barrier.stop
           Stats.delete(self)
           Instrumentation.instrument("disconnect", { transport: :websocket, code: code, duration: now - @started_at })
+          Execution.disconnect(@config, @context)
         end
 
         def push(message) = write(JSON.generate(message))
@@ -135,15 +136,14 @@ module GraphQL
           return close(4429, "Too many initialisation requests") unless @state == :awaiting_init
 
           @state = :connecting
-          context = Instrumentation.instrument("connect", { transport: :websocket }) do |event|
+          @context = Instrumentation.instrument("connect", { transport: :websocket }) do |event|
             Executor.wrap { Execution.connect(@config, message["payload"], @request) }.tap do |result|
               event[:accepted] = result ? true : false
             end
           end
           return if @state == :closed
-          return close(4403, "Forbidden") unless context
+          return close(4403, "Forbidden") unless @context
 
-          @context = context
           @state = :acknowledged
           start_timers
           push(type: "connection_ack")

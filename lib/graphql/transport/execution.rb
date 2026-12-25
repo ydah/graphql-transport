@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "async"
+require "console"
+
 module GraphQL
   module Transport
     # Runs one operation for any transport.
@@ -27,6 +30,18 @@ module GraphQL
         return context if !context || context.is_a?(Hash)
 
         raise GraphQL::Error, "on_connect must return a Hash, or false or nil to refuse a client, got #{context.class}"
+      end
+
+      # Tells the application that a client is gone. context is nil if it did not accept the client. The server may stop
+      # the task meanwhile, because the client is gone or because it stops itself; that waits for the application.
+      def self.disconnect(config, context)
+        return unless config.on_disconnect && context
+
+        call = -> { Executor.wrap { config.on_disconnect.call(context) } }
+        task = Async::Task.current?
+        task ? task.defer_stop(&call) : call.call
+      rescue StandardError => e
+        Console.error(self, e)
       end
 
       # Returns the response Hash. Without "data" the operation did not run.
