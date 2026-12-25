@@ -375,7 +375,7 @@ ActiveSupport::Notifications があれば、次のイベントを発行する。
 
 `GraphQL::Transport.stats` で、そのプロセスの接続数（WebSocket と SSE）、操作の数、トピックの数、送信キューの最大長を返す（2026-12-23 に実装）。`broker.graphql_transport` は再接続（`event: :reconnect`）だけを発行する。受信の遅延は測らない。発行したプロセスと受信したプロセスのホストが違うと、時計のずれが遅延に混ざるためである。
 
-サーバーの停止時には、各 Session に 1001（Going Away）を送ってから閉じる。graphql-ws のクライアントは 1001 なら再接続するので、ローリング再起動の間に購読が別のプロセスへ移る。
+サーバーの停止時には、各 Session に 1001（Going Away）を送ってから閉じる。graphql-ws のクライアントは 1001 なら再接続するので、ローリング再起動の間に購読が別のプロセスへ移る。ただし、既定の `shouldRetry` は CloseEvent だけを再試行の対象にするので、接続を受けるプロセスが 1 つもない間に再接続を試みたクライアントは、そこで購読を終える。2026-12-25 に、Node の組み込みの WebSocket を使う 200 本の接続で Falcon を再起動したところ、70 本が購読を失い、`shouldRetry: () => true` を付けると 200 本とも戻った。README には、この設定と、無音で切れた接続に気付くための設定を載せた。
 
 2026-12-20 の確認（Falcon 0.57.0、Rails を使う構成と使わない構成の両方）では、SIGTERM のあとにクライアントが受け取った close コードは 1006 だった。Falcon は子プロセスに interrupt を送り、1.0 秒待ってから kill した（ログの `Stopping container... timeout: 1.0`、`Sending kill to 1 running processes...`）。`Session#run` で `Async::Stop` を捕捉して 1001 を送る試作を入れても、その間に WebSocket のタスクへ停止の例外は届かず、1001 は送られなかった。
 

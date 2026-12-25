@@ -62,7 +62,7 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 
 Operation context gets `transport: { session:, operation_id: }` merged into the `on_connect` Hash. Limit query cost with the schema's own `max_complexity` and `max_depth`.
 
-A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408. When the server stops, connections close with 1001 and `graphql-ws` reconnects. Falcon kills its workers 1 second after asking them to stop; raise that with `falcon serve --graceful-stop` if you hold many connections per process. WebSocket compression (permessage-deflate) is not negotiated, because it keeps about 150 KB of state per connection.
+A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408. When the server stops, connections close with 1001, and clients connect again (see [Clients that reconnect](#clients-that-reconnect)). Falcon kills its workers 1 second after asking them to stop; raise that with `falcon serve --graceful-stop` if you hold many connections per process. WebSocket compression (permessage-deflate) is not negotiated, because it keeps about 150 KB of state per connection.
 
 ### Running in Rails
 
@@ -206,9 +206,38 @@ Each result also loads its records again. `use GraphQL::Transport::Subscriptions
 
 Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record. A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so the server closes the open connections. `graphql-ws` and `graphql-sse` connect and subscribe again by themselves.
 
-Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. It notices a connection that died without a sign, as when the server's host disappears, within 25 seconds. `trigger` raises the error of the client library (`RedisClient::Error` or `PG::Error`) when it cannot send the event, and does not send it again. If a client must not miss updates, have it re-query the current state when it reconnects. Before `trigger` uses a connection that was idle for a second or more, it asks the server whether the connection still works.
+Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. It notices a connection that died without a sign, as when the server's host disappears, within 25 seconds. `trigger` raises the error of the client library (`RedisClient::Error` or `PG::Error`) when it cannot send the event, and does not send it again. If a client must not miss updates, have it re-query the current state when it reconnects, as [below](#clients-that-reconnect). Before `trigger` uses a connection that was idle for a second or more, it asks the server whether the connection still works.
 
 The PostgreSQL broker uses `LISTEN` and `NOTIFY` on two connections of its own per process, so `trigger` publishes at once even inside a transaction of your application. An event, which is the topic and the serialized object, can take at most 7,999 bytes; a larger one raises `GraphQL::Transport::Broker::PostgreSQL::PayloadTooLarge` in `trigger`. ActiveRecord objects are small, since they travel as GlobalIDs. All topics share the channel `graphql_transport`, so every process receives every event. `LISTEN` does not work through PgBouncer's transaction pooling; connect to PostgreSQL directly.
+
+### Clients that reconnect
+
+`graphql-ws` retries after a connection closes, but by default it gives up as soon as an attempt to connect fails, as it does while the server restarts. Its subscriptions then end with an error. It also does not notice a connection that died without a sign, as when a phone changes networks. These options cover both:
+
+```js
+let timeout;
+const client = createClient({
+  url: "wss://app.example.com/graphql/ws",
+  shouldRetry: () => true, // also when the server cannot be reached
+  retryAttempts: Infinity, // the default is 5
+  retryWait: (retries) =>
+    new Promise((resolve) => setTimeout(resolve, Math.min(2 ** retries, 30) * 1000 + Math.random() * 3000)),
+  keepAlive: 10_000, // send a ping after this long, and drop the connection if no pong comes
+  on: {
+    ping: (received) => {
+      if (!received) timeout = setTimeout(() => client.terminate(), 5_000);
+    },
+    pong: (received) => {
+      if (received) clearTimeout(timeout);
+    },
+    connected: (_socket, _payload, wasRetry) => {
+      if (wasRetry) refetch(); // query what may have changed in the meantime
+    },
+  },
+});
+```
+
+`refetch` is yours to write. The client subscribes again by itself, and still stops at the close codes that it treats as fatal, such as 4401 and 4500. `graphql-sse` retries when the server cannot be reached without any option, 5 times unless you set `retryAttempts:`. It has no check for a connection that died without a sign.
 
 ### Instrumentation
 
