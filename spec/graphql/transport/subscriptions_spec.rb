@@ -203,6 +203,29 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect([first.wait, blocking, remote.publish("topic", 3)]).to eq(["shared 1", "own 2", "shared 3"])
   end
 
+  it "lets the executor of a Rails application see the error of an update, and counts who missed it" do
+    seen = []
+    executor = Object.new
+    executor.define_singleton_method(:wrap) do |&block|
+      block.call
+    rescue StandardError => e
+      seen << e.message
+      raise
+    end
+    stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
+    allow(Console).to receive(:error)
+    socket = acknowledged
+    subscribe_post(socket, "1", "fails", "post { title }")
+    settle(socket)
+    allow(TestApp::Schema.subscriptions).to receive(:execute_update).and_raise("no database")
+    events = []
+    callback = ->(*, payload) { events << payload }
+    ActiveSupport::Notifications.subscribed(callback, "deliver.graphql_transport") { trigger("fails", "x") }
+    expect(seen).to eq(["no database"])
+    expect(events).to eq([{ topic: ":postUpdated:id:fails", count: 0, failed: 1 }])
+    expect(Console).to have_received(:error).once
+  end
+
   it "runs operations, updates and callbacks in the executor of a Rails application" do
     wrapped = 0
     executor = Object.new
@@ -213,7 +236,7 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     settle(socket)
     trigger("in-executor", "x")
     socket.receive
-    expect(wrapped).to eq(3)
+    expect(wrapped).to eq(4) # on_connect, the operation, reading the event's object, the update
   end
 
   it "sends results while the other subscribers' are still being made, with events in order" do

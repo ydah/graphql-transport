@@ -131,13 +131,25 @@ module GraphQL
 
       def handle_event(topic, payload)
         by_fingerprint = @events[topic] or return
-        object = GraphQL::Subscriptions::Serialize.load(payload)
+        object = Executor.wrap { GraphQL::Subscriptions::Serialize.load(payload) } # may query the database
         dataloaders = []
-        Instrumentation.instrument("deliver", { topic: topic }) do |event|
+        Instrumentation.instrument("deliver", { topic: topic, failed: 0 }) do |event|
           event[:count] = run_updates(by_fingerprint.values) do |events|
-            with_dataloader(dataloaders) { Executor.wrap { deliver_once(events.keys, object) } }
+            with_dataloader(dataloaders) do
+              Executor.wrap { deliver_once(events.keys, object) } # which tells Rails.error about an error
+            rescue StandardError => e
+              event[:failed] += events.size
+              fail_update(topic, e)
+            end
           end
         end
+      end
+
+      # The other subscribers still get their results.
+      def fail_update(topic, error)
+        Fiber[DATALOADER] = nil # it may still have the jobs of the failed result
+        Console.error(self, "Failed to deliver #{topic}", error)
+        0
       end
 
       # Results that run at the same time cannot use the same dataloader, so each takes an idle one.
@@ -189,10 +201,6 @@ module GraphQL
 
           # The update ended this one subscription, and has to run for the next one too.
         end
-        0
-      rescue StandardError => e
-        Fiber[DATALOADER] = nil # it may still have the jobs of the failed result
-        Console.error(self, "Failed to deliver #{events.first.topic}", e)
         0
       end
 

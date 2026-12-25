@@ -304,11 +304,13 @@ When ActiveSupport::Notifications is loaded, these events are published:
 | `connect.graphql_transport` | `transport` (`:websocket` or `:sse`), `accepted` |
 | `operation.graphql_transport` | `operation_name`, `operation_type`, `errors` (how many the response has; one that has only errors, such as a query that is not valid, counts too). An operation that raised has the `exception` of ActiveSupport instead, and no name unless the request gave one |
 | `batch.graphql_transport` | `operations`, an array of `{ operation_name:, operation_type:, errors: }`, in place of an `operation` event for each. Those that were refused before they ran are not in it |
-| `deliver.graphql_transport` | `topic`, `count` (subscribers delivered to) |
+| `deliver.graphql_transport` | `topic`, `count` (subscribers delivered to), `failed` (subscribers without a result because an error was raised) |
 | `disconnect.graphql_transport` | `transport`, `duration`, and for a WebSocket `code` (the close code the server sent, `nil` when the client closed), for SSE `reason` (why the server cut the response off, such as `the client reads too slowly`, otherwise `nil`) |
 | `broker.graphql_transport` | `event: :reconnect` |
 
 With SSE, every operation is a connection. In the single connection mode a connection is a reserved stream. A refused SSE request publishes no `disconnect`. Queries and variables are never logged.
+
+In a Rails app, `Rails.error` hears of every error that an operation, an update or a callback raises, and so do the error trackers that subscribe to it.
 
 `GraphQL::Transport.stats` returns what the current process is serving, for a metrics endpoint for example. Each Falcon process has its own numbers.
 

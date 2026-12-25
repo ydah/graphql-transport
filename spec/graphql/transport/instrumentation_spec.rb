@@ -25,7 +25,7 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
     expect(events.to_h { |name, payload| [name, payload] }).to include(
       "connect.graphql_transport" => { transport: :websocket, accepted: true },
       "operation.graphql_transport" => { operation_name: nil, operation_type: "subscription", errors: 0 },
-      "deliver.graphql_transport" => { topic: ":postUpdated:id:instrumented", count: 1 },
+      "deliver.graphql_transport" => { topic: ":postUpdated:id:instrumented", count: 1, failed: 0 },
       "disconnect.graphql_transport" => hash_including(transport: :websocket, code: nil, duration: a_kind_of(Float))
     )
   end
