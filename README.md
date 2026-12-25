@@ -302,8 +302,8 @@ When ActiveSupport::Notifications is loaded, these events are published:
 | Event | Payload |
 |---|---|
 | `connect.graphql_transport` | `transport` (`:websocket` or `:sse`), `accepted` |
-| `operation.graphql_transport` | `operation_name`, `operation_type` |
-| `batch.graphql_transport` | `operations`, an array of `{ operation_name:, operation_type: }`, in place of an `operation` event for each. Those that were refused before they ran are not in it |
+| `operation.graphql_transport` | `operation_name`, `operation_type`, `errors` (how many the response has; one that has only errors, such as a query that is not valid, counts too). An operation that raised has the `exception` of ActiveSupport instead, and no name unless the request gave one |
+| `batch.graphql_transport` | `operations`, an array of `{ operation_name:, operation_type:, errors: }`, in place of an `operation` event for each. Those that were refused before they ran are not in it |
 | `deliver.graphql_transport` | `topic`, `count` (subscribers delivered to) |
 | `disconnect.graphql_transport` | `transport`, `duration`, and for a WebSocket `code` (the close code the server sent, `nil` when the client closed), for SSE `reason` (why the server cut the response off, such as `the client reads too slowly`, otherwise `nil`) |
 | `broker.graphql_transport` | `event: :reconnect` |

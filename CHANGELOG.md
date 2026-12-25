@@ -18,6 +18,7 @@
 - `use GraphQL::Transport::Subscriptions, concurrency: 10` builds the results of several subscribers of an event at the same time
 - `use GraphQL::Transport::Subscriptions, shared_dataloader: true` loads a record once for all subscribers of an event, instead of once for each
 - `GraphQL::Transport::Testing.subscribe`, in `graphql/transport/testing`, tests a subscription without a server. It says so when the schema lacks the plugin or the in-memory broker
+- The `operation` and `batch` events have the number of `errors`
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed
@@ -36,6 +37,7 @@
 
 ### Fixed
 
+- The `operation` event has the name of an operation also when the client sends no `operationName`, which it may leave out for a document with a single operation
 - `allowed_origins:` given as a String allowed every origin that is a part of it. `"https://app.example.com"` let in `https://app.example.co`. The endpoints now refuse anything but an array of origins or `:any`
 - Wrong values of the other options, such as `keepalive: "25"` or `allowed_operations: ["query"]`, raise an `ArgumentError` when the endpoint is built. They used to fail at a request, or to refuse every operation
 - A WebSocket that breaks off within a frame, or while the server is writing, no longer logs a `NoMethodError`
