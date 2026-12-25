@@ -92,7 +92,7 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
     expect(request(app, *parts, headers: { "CONTENT_LENGTH" => nil, **preflight }).first).to eq(413)
     expect(request(app(max_upload_bytes: 20_000), *parts, headers: { "CONTENT_LENGTH" => nil, **preflight }).first)
       .to eq(200)
-    expect(request(app(max_message_bytes: 50), *parts, headers: preflight).first).to eq(413)
+    expect(request(app(max_upload_bytes: 20_000, max_message_bytes: 50), *parts, headers: preflight).first).to eq(413)
   end
 
   it "answers a malformed request with 400" do
@@ -102,10 +102,13 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
       [], [ok], [ok, part("map", "{"), file], [ok, map([]), file], [ok, map({ "0" => "variables.file" }), file],
       [part("operations", "[]"), map({}), file], [part("operations", "\xFF"), map({}), file],
       [ok, map({ "0" => ["variables.file"] })], [ok, map({ "0" => ["variables.file"] }), part("0", "text")],
+      [ok, map({ "0" => ["variables.file"] }), part("0[a]", "text")],
       *["", ".", "query", "variables", "variables.nope", "variables.file.x", "variables.input.files.1",
         "variables.input.files.-1", "variables.input.files.x", "variables.input", "variables.input.files.0.0"]
         .map { |path| [ok, map({ "0" => [path] }), file] },
-      [ok, map({ "0" => %w[variables.file variables.file] }), file]
+      [ok, map({ "0" => %w[variables.file variables.file] }), file], [ok, map({ "0" => [1] }), file],
+      [part("operations", JSON.generate({ query: "{ ping }", extensions: { a: nil } })),
+       map({ "0" => ["extensions.a"] }), file]
     ]
     requests.each do |parts|
       status, body = request(app, *parts,
@@ -124,6 +127,8 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
     end
     expect(created.size).to eq(3)
     expect(created.map(&:path)).to all(be_nil)
+    too_many = part("1", "", filename: "a") * (Rack::Utils.multipart_file_limit + 1)
+    expect(request(app(max_upload_bytes: 100_000), too_many, headers: preflight).first).to eq(400)
   end
 
   it "passes on that the disk is full" do

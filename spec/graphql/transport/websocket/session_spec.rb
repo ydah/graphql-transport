@@ -56,10 +56,12 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive).to eq("close" => [4409, "Subscriber for dup already exists"])
     end
 
-    it "closes with 4400 when the payload has no query string" do
-      socket = acknowledged
-      socket.send_json(id: "1", type: "subscribe", payload: { variables: {} })
-      expect(socket.receive).to eq("close" => [4400, "Invalid message"])
+    it "closes with 4400 when the payload has no query string, or the id is empty or not text" do
+      [["1", { variables: {} }], ["", { query: "{ ping }" }], [1, { query: "{ ping }" }]].each do |id, payload|
+        socket = acknowledged
+        socket.send_json(id: id, type: "subscribe", payload: payload)
+        expect(socket.receive).to eq("close" => [4400, "Invalid message"])
+      end
     end
 
     it "sends next and complete for a query" do
@@ -184,6 +186,12 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     it "4500 when a resolver raises a Ruby exception" do
       socket = acknowledged
       subscribe(socket, "1", "{ boom }")
+      expect(socket.receive).to eq("close" => [4500, "Internal server error"])
+    end
+
+    it "4500 when on_connect raises" do
+      socket = start(on_connect: ->(*) { raise "boom" })
+      socket.send_json(type: "connection_init")
       expect(socket.receive).to eq("close" => [4500, "Internal server error"])
     end
 
