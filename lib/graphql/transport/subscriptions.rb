@@ -59,7 +59,7 @@ module GraphQL
         opaque = payload.include?('"#<') && find_opaque(object)
         raise GraphQL::Error, "cannot send #{opaque.class} to subscribers: #{OPAQUE}" if opaque
 
-        @broker.publish(CHANNEL_PREFIX + event.topic, payload)
+        after_commit { @broker.publish(CHANNEL_PREFIX + event.topic, payload) }
       end
 
       def deliver(subscription_id, result) = deliver_json(subscription_id, JSON.generate(result.to_h))
@@ -83,6 +83,13 @@ module GraphQL
       end
 
       private
+
+      # The updates run on other database connections, which do not see what a transaction changed until it ends.
+      def after_commit(&)
+        return yield unless defined?(::ActiveRecord) && ::ActiveRecord.respond_to?(:after_all_transactions_commit)
+
+        ::ActiveRecord.after_all_transactions_commit(&)
+      end
 
       def verify!(broker, concurrency, unknown)
         raise ArgumentError, "unknown options: #{unknown.join(", ")}" if unknown.any?

@@ -203,6 +203,20 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect([first.wait, blocking, remote.publish("topic", 3)]).to eq(["shared 1", "own 2", "shared 3"])
   end
 
+  it "sends an event when Active Record's transactions have been committed" do
+    commit = nil
+    record = Module.new { define_singleton_method(:after_all_transactions_commit) { |&block| commit = block } }
+    stub_const("ActiveRecord", record)
+    socket = acknowledged
+    subscribe_post(socket, "1", "in-transaction", "post { title }")
+    settle(socket)
+    allow(TestApp::Schema.subscriptions.broker).to receive(:publish).and_call_original
+    trigger("in-transaction", "x")
+    expect(TestApp::Schema.subscriptions.broker).not_to have_received(:publish)
+    commit.call
+    expect(socket.receive.dig("payload", "data", "postUpdated", "post", "title")).to eq("x")
+  end
+
   it "lets the executor of a Rails application see the error of an update, and counts who missed it" do
     seen = []
     executor = Object.new
