@@ -60,7 +60,7 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 | `revalidate_every:` | `nil` | Seconds between calls of `on_revalidate` on an open connection; `nil` disables |
 | `on_revalidate:` | `nil` | Called with the context `on_connect` returned. Return `false`/`nil` to close with 4403, for example when the user's access was revoked. Required with `revalidate_every:` |
 
-Operation context gets `transport: { session:, operation_id: }` merged into the `on_connect` Hash. Limit query cost with the schema's own `max_complexity` and `max_depth`.
+Operation context gets `transport: { session:, operation_id: }` merged into the `on_connect` Hash. Limit query cost in the schema; see [Limits for the schema](#limits-for-the-schema).
 
 A client that takes no data for `keepalive` + `pong_timeout` seconds is closed with 4408. When the server stops, connections close with 1001, and clients connect again (see [Clients that reconnect](#clients-that-reconnect)). Falcon kills its workers 1 second after asking them to stop; raise that with `falcon serve --graceful-stop` if you hold many connections per process. WebSocket compression (permessage-deflate) is not negotiated, because it keeps about 150 KB of state per connection.
 
@@ -148,7 +148,7 @@ The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes
 
 Set `max_batch_size:` to accept an array of up to that many operations in one request, as Apollo Client's `BatchHttpLink` sends them. The response is the array of their responses, in the same order and with status 200. It is `nil` by default, which refuses arrays with 400.
 
-The operations run together with graphql-ruby's `multiplex`: they share a dataloader, so a record that several of them select is loaded once, and the schema's `max_complexity` limits their sum. `on_connect` runs once, and each operation gets a copy of its Hash. If you limit how often a client may call something, such as a login, count operations and not requests. An operation with files cannot be in a batch.
+The operations run together with graphql-ruby's `multiplex`: they share a dataloader, so a record that several of them select is loaded once, and the schema's `max_complexity` limits their sum. If the sum is higher, every operation fails, and if a resolver raises an error that the schema does not rescue, so does the request. `on_connect` runs once, and each operation gets a copy of its Hash. If you limit how often a client may call something, such as a login, count operations and not requests. An operation with files cannot be in a batch.
 
 #### File uploads
 
@@ -185,6 +185,21 @@ GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
 The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persistedQuery.sha256Hash`, as Apollo's clients send it. The prefix `sha256:` is removed before the lookup. A client that sends no `query` with an unknown id gets the error `PersistedQueryNotFound`. With `graphql-ws`, whose client insists on a `query`, send `{ query: "", documentId }`. Apollo Client's `PersistedQueryLink` works with the HTTP endpoint as it is. The endpoints do not register documents that a client sends, as automatic persisted queries would.
 
 With `persisted_documents_only: true` nothing else runs, so nobody can send a query that your own clients do not use. A client that sends a whole document may continue to do so if the SHA-256 of its text is a known id. [graphql_rbs](https://github.com/ydah/graphql_rbs) writes such a file with `persisted_documents` in its config.
+
+### Limits for the schema
+
+The options above limit how much a client sends and how many operations it runs. What one operation may cost is for the schema to limit, and graphql-ruby has no limits by default. Set these if anyone but your own code can send queries:
+
+```ruby
+class AppSchema < GraphQL::Schema
+  max_depth 15
+  max_complexity 300
+  validate_max_errors 20          # stop validating after this many errors
+  max_query_string_tokens 5_000   # refuse longer documents before parsing them
+end
+```
+
+The last two matter for queries that never run. A query of 64 KB that selects an unknown field over and over got a response of 6 MB, one error for each, which took 320 ms in which the process served nobody else. With these limits it took 3 ms. Choose numbers above those of your own largest query. With `persisted_documents_only: true`, clients cannot send such a query at all.
 
 ### Share executions with `broadcast: true`
 
