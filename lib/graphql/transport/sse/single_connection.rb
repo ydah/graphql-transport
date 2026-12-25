@@ -94,7 +94,7 @@ module GraphQL
 
         def execute(stream, id, payload, request)
           response = stream.run(id, payload, allowed: @config.allowed_operations) do
-            @config.on_connect.call(nil, request)
+            Execution.connect(@config, nil, request)
           end
           return text_response(403, "Forbidden") if response == false
 

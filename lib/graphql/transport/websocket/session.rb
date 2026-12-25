@@ -136,7 +136,7 @@ module GraphQL
 
           @state = :connecting
           context = Instrumentation.instrument("connect", { transport: :websocket }) do |event|
-            Executor.wrap { @config.on_connect.call(message["payload"], @request) }.tap do |result|
+            Executor.wrap { Execution.connect(@config, message["payload"], @request) }.tap do |result|
               event[:accepted] = result ? true : false
             end
           end

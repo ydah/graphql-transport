@@ -14,15 +14,28 @@ module GraphQL
       end
       NUMBER = ->(value) { value.is_a?(Numeric) && !value.negative? }
       OPTIONAL_NUMBER = ->(value) { value.nil? || NUMBER.call(value) }
-      CALLABLE = ->(value) { value.respond_to?(:call) }
+      # With a lambda that takes another number of arguments, every connection would fail.
+      CALLABLE_WITH = lambda do |count, value|
+        next false unless value.respond_to?(:call)
+
+        callable = value.respond_to?(:arity) ? value : value.method(:call)
+        arity = callable.arity
+        arity == count || (arity.negative? && ~arity <= count) || (callable.is_a?(Proc) && !callable.lambda?)
+      end.curry
+      # A text such as a file name also has [], which would find no document.
+      DOCUMENTS = lambda do |value|
+        next value.keys.all? { |id| id.is_a?(String) && !id.start_with?("sha256:") } if value.is_a?(Hash)
+
+        value.nil? || (value.respond_to?(:[]) && !value.is_a?(String) && !value.is_a?(Array))
+      end
 
       RULES = {
         schema: ["a GraphQL::Schema class", ->(value) { value.respond_to?(:execute) }],
         allowed_origins: ['an array of origins such as "https://app.example.com", or :any', ORIGINS],
         allowed_operations: ["an array of :query, :mutation and :subscription",
                              ->(value) { value.is_a?(Array) && (value - Execution::OPERATION_TYPES).empty? }],
-        on_connect: ["callable", CALLABLE],
-        on_revalidate: ["callable", ->(value) { value.nil? || CALLABLE.call(value) }],
+        on_connect: ["callable with the payload and the request", CALLABLE_WITH[2]],
+        on_revalidate: ["callable with the context", ->(value) { value.nil? || CALLABLE_WITH[1, value] }],
         connection_init_timeout: ["a number", NUMBER],
         keepalive: ["a number", NUMBER],
         pong_timeout: ["a number", NUMBER],
@@ -31,14 +44,15 @@ module GraphQL
         max_outbox: ["a number", NUMBER],
         max_upload_bytes: ["a number or nil", OPTIONAL_NUMBER],
         max_batch_size: ["a number or nil", OPTIONAL_NUMBER],
-        revalidate_every: ["a number or nil", OPTIONAL_NUMBER]
+        revalidate_every: ["a number or nil", OPTIONAL_NUMBER],
+        persisted_documents: ['a Hash of documents by id, without the prefix "sha256:", or a lambda', DOCUMENTS]
       }.freeze
       NEEDS = { persisted_documents_only: :persisted_documents, revalidate_every: :on_revalidate }.freeze
 
       def self.verify!(options)
         options.each do |name, value|
           expected, rule = RULES[name]
-          raise ArgumentError, "#{name} must be #{expected}, got #{value.inspect}" if rule && !rule.call(value)
+          raise ArgumentError, "#{name} must be #{expected}, got #{value.inspect[0, 200]}" if rule && !rule.call(value)
         end
         NEEDS.each { |name, other| raise ArgumentError, "#{name} needs #{other}" if options[name] && !options[other] }
       end

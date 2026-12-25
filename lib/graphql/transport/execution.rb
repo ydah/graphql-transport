@@ -21,6 +21,14 @@ module GraphQL
       # Some json versions parse "\udc00" into a string that is not valid UTF-8, which nothing can generate JSON from.
       def self.text?(value) = value.is_a?(String) && value.valid_encoding?
 
+      # Returns the context of the client's operations, or nil or false when the application refuses the client.
+      def self.connect(config, payload, request)
+        context = config.on_connect.call(payload, request)
+        return context if !context || context.is_a?(Hash)
+
+        raise GraphQL::Error, "on_connect must return a Hash, or false or nil to refuse a client, got #{context.class}"
+      end
+
       # Returns the response Hash. Without "data" the operation did not run.
       # Yields the type of an operation that is not allowed, for an answer other than an error.
       def self.run(config, payload, context:, allowed:)
@@ -44,9 +52,19 @@ module GraphQL
         return nil, { "errors" => [error] } if error
 
         type = disallowed_type(config.schema, payload, allowed)
+        verify_subscriptions!(config.schema, payload) unless type
         [payload, (not_allowed(type) if type), type]
       end
       private_class_method :check
+
+      # graphql-ruby would raise an error that does not name the cause.
+      def self.verify_subscriptions!(schema, payload)
+        return if schema.subscriptions.is_a?(Subscriptions) || !schema.subscription
+        return unless disallowed_type(schema, payload, %i[query mutation])
+
+        raise GraphQL::Error, "#{schema} needs `use GraphQL::Transport::Subscriptions` to run subscriptions"
+      end
+      private_class_method :verify_subscriptions!
 
       def self.execute(schema, payload, context)
         Instrumentation.instrument("operation", { operation_name: payload["operationName"] }) do |event|
