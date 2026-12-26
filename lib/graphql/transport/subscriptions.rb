@@ -15,7 +15,6 @@ module GraphQL
     # over, since nothing would delete its subscription then.
     # The tables are touched only from fibers of one thread, so they need no lock.
     class Subscriptions < GraphQL::Subscriptions
-      CHANNEL_PREFIX = "graphql-transport:event:"
       # Seconds that the subscribers of an event, each with a result of its own, may take before everything else in the
       # process gets a turn, including the tasks that send the results.
       TIME_SLICE = 0.005
@@ -34,7 +33,8 @@ module GraphQL
         verify!(broker, concurrency, rest.keys - INHERITED_OPTIONS)
         super(**rest)
         @broker = broker
-        @connections = Connections.new(broker)
+        @channel_prefix = "graphql-transport:event:#{@schema.name}:"
+        @connections = Connections.new(broker, @schema.name)
         @concurrency = concurrency
         @shared_dataloader = shared_dataloader
         @queries = {} # subscription id => GraphQL::Query
@@ -60,13 +60,12 @@ module GraphQL
         opaque = payload.include?('"#<') && find_opaque(object)
         raise GraphQL::Error, "cannot send #{opaque.class} to subscribers: #{OPAQUE}" if opaque
 
-        after_commit { @broker.publish(CHANNEL_PREFIX + event.topic, payload) }
+        after_commit { @broker.publish(@channel_prefix + Broker.utf8(event.topic), payload) }
       end
 
       # Closes the connections, of every process, to which connection_key gave this key.
       def disconnect(key)
-        raise ArgumentError, "the key of a connection cannot be nil" if key.nil?
-
+        key = Connections.key(key)
         after_commit { @connections.disconnect(key) } # or on_connect could still find what the transaction revokes
       end
 
@@ -137,21 +136,22 @@ module GraphQL
       # The event is in the table before the broker subscribes: a broker may switch fibers there, and the
       # subscription may be deleted meanwhile.
       def add_event(event)
-        topic = event.topic
+        topic = Broker.utf8(event.topic)
         new_topic = !@events.key?(topic)
         ((@events[topic] ||= {})[event.fingerprint] ||= {}.compare_by_identity)[event] = true
-        @broker.subscribe(CHANNEL_PREFIX + topic) { |payload| handle_event(topic, payload) } if new_topic
+        @broker.subscribe(@channel_prefix + topic) { |payload| handle_event(topic, payload) } if new_topic
       end
 
       def remove_event(event)
-        by_fingerprint = @events[event.topic] or return
+        topic = Broker.utf8(event.topic)
+        by_fingerprint = @events[topic] or return
         events = by_fingerprint[event.fingerprint]
         events&.delete(event)
         by_fingerprint.delete(event.fingerprint) if events && events.empty?
         return unless by_fingerprint.empty?
 
-        @events.delete(event.topic)
-        @broker.unsubscribe(CHANNEL_PREFIX + event.topic)
+        @events.delete(topic)
+        @broker.unsubscribe(@channel_prefix + topic)
       end
 
       def handle_event(topic, payload)

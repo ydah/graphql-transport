@@ -38,6 +38,7 @@ module GraphQL
 
         def shut_down = close(1001, "Going away")
         def revoke = close(4403, "Forbidden")
+        def closed? = @state == :closed
         def operation_count = @operations.size
         def outbox_size = @outbox.size
 

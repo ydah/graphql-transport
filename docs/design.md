@@ -167,7 +167,7 @@ sequenceDiagram
   C->>S: subscribe {id: "1", payload: {query, variables}}
   S->>G: schema.execute(query, context: {transport: {session, operation_id: "1"}})
   G->>G: write_subscription(query, events)
-  G->>B: subscribe("graphql-transport:event:" + topic)（このプロセスで初めてのトピックのとき）
+  G->>B: subscribe("graphql-transport:event:" + schema + ":" + topic)（このプロセスで初めてのトピックのとき）
   G-->>S: 初回の結果 {"data"=>{}}
   Note over S: data が空なので next は送らない
 ```
@@ -336,7 +336,7 @@ module GraphQL::Transport::Broker
 end
 ```
 
-チャンネル名は `graphql-transport:event:<トピック>` とする。受信したメッセージの順序は、チャンネルごとにブローカーの順序に従う。
+チャンネル名は `graphql-transport:event:<スキーマ名>:<トピック>` とする。受信したメッセージの順序は、チャンネルごとにブローカーの順序に従う。
 
 ### 10.2 実装ごとの違い
 

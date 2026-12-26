@@ -48,7 +48,7 @@ module GraphQL
 
         # Lets the application close the stream by the key it gives this context.
         def register(context)
-          Connections.register(@config, self, context) unless closed?
+          Connections.register(@config, self, context)
         end
 
         def bind_subscription(_operation_id, subscription_id)

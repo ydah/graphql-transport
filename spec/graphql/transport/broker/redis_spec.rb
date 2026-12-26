@@ -42,6 +42,22 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     expect(received.pop(timeout: 2)).to eq("hello")
   end
 
+  it "delivers what is published as soon as the first #subscribe has returned" do
+    publisher.publish("nobody", "connects")
+    subscriber.subscribe(channel) { |payload| received << payload }
+    publisher.publish(channel, "at once")
+    expect(received.pop(timeout: 2)).to eq("at once")
+  end
+
+  it "accepts clients although Redis cannot be reached" do
+    unreachable = described_class.new(url: "redis://127.0.0.1:1")
+    stub_const("GraphQL::Transport::Broker::Remote::FIRST_CONNECTION", 0.05)
+    allow(Console).to receive(:warn)
+    unreachable.subscribe(channel) { nil }
+  ensure
+    unreachable.close
+  end
+
   it "stops delivering after unsubscribe" do
     subscriber.subscribe(channel) { |payload| received << payload }
     wait_until { subscribers == 1 }
@@ -150,7 +166,7 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
       def bind_subscription(_operation_id, subscription_id) = subscription_id
       def unbind_subscription(_operation_id, _subscription_id) = nil
     end.new
-    topic_channel = "#{GraphQL::Transport::Subscriptions::CHANNEL_PREFIX}:postUpdated:id:#{client_name}"
+    topic_channel = "graphql-transport:event:::postUpdated:id:#{client_name}"
     query = "subscription { postUpdated(id: \"#{client_name}\") { post { title } } }"
     ids = Array.new(2) do |n|
       schema.execute(query,
