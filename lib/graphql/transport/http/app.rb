@@ -31,6 +31,9 @@ module GraphQL
       class App
         include Endpoint
 
+        INVALID_UPLOAD = "Invalid GraphQL multipart request. It needs operations (one, not a batch), map, and the " \
+                         "files that map names"
+
         def initialize(**)
           @config = Config.new(**)
         end
@@ -49,12 +52,9 @@ module GraphQL
 
         def run(request, type)
           with_payload(request) do |payload|
-            next respond(type, 400, error("Invalid GraphQL request")) unless payload
-
             batch = payload.is_a?(Array)
-            if batch && payload.size > @config.max_batch_size
-              next respond(type, 400, error("At most #{@config.max_batch_size} operations per request"))
-            end
+            invalid = payload ? (batch_error(payload) if batch) : "Invalid GraphQL request"
+            next respond(type, 400, error(invalid)) if invalid
 
             context = Execution.connect(@config, nil, request) or next text_response(403, "Forbidden")
             next execute(request, type, payload, context) unless batch
@@ -64,9 +64,16 @@ module GraphQL
           end
         end
 
+        def batch_error(operations)
+          max = @config.max_batch_size
+          return "This endpoint takes no batches, because max_batch_size is not set" unless max
+
+          "At most #{max} operations per request" if operations.size > max
+        end
+
         # Some clients, such as Apollo's BatchHttpLink, send the operations of a short time as one array.
         def request?(payload)
-          return super unless @config.max_batch_size && payload.is_a?(Array)
+          return super unless payload.is_a?(Array)
 
           payload.any? && payload.all? { |operation| super(operation) }
         end
@@ -105,7 +112,7 @@ module GraphQL
             return text_response(413, "Request exceeds #{@config.max_upload_bytes} bytes, " \
                                       "or #{@config.max_message_bytes} without its files")
           end
-          return respond(type, 400, error("Invalid GraphQL request")) unless Execution.request?(payload)
+          return respond(type, 400, error(INVALID_UPLOAD)) unless Execution.request?(payload)
 
           execute(request, type, payload, context)
         ensure

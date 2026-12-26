@@ -113,7 +113,7 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
     requests.each do |parts|
       status, body = request(app, *parts,
                              headers: { "HTTP_ACCEPT" => "application/graphql-response+json", **preflight })
-      expect([status, body]).to match([400, /Invalid GraphQL request/]), parts.join.inspect
+      expect([status, body]).to match([400, /Invalid GraphQL multipart request/]), parts.join.inspect
     end
   end
 
