@@ -19,7 +19,7 @@ Define a subscription the graphql-ruby way, install the subscriptions plugin in 
 ```ruby
 class Types::PostUpdated < GraphQL::Schema::Subscription
   argument :id, ID
-  field :post, Types::PostType
+  field :post, Types::PostType, hash_key: :post # Execution::Next does not find :post in the Hash without hash_key
 
   def update(id:) = { post: object } # object is what trigger was given
 end
@@ -94,6 +94,41 @@ end
 - Set `config.active_support.isolation_level = :fiber` in `config/application.rb`. Falcon runs every request of a process in one thread, and they would share `CurrentAttributes` and database connections otherwise.
 - Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader, with graphql 2.6.5 or later. In older versions an operation stops forever in Falcon when a source waits for the database. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
 - Operations, updates and the callbacks run in the application's executor. Database connections that they lease go back to the pool when they end, and not when the client disconnects. Fields that a dataloader resolves run in fibers of their own, so call `with_connection` there instead of `lease_connection`.
+
+### The viewer in resolvers
+
+Take the viewer from `context[:current_user]`, and not from `Current.user`. The callbacks, each operation and each update start with empty `CurrentAttributes`, and with `isolation_level = :fiber` the fibers in which graphql-ruby's dataloader resolves fields do not inherit them either. If your resolvers or models already use `Current.user`, set it for each operation and hand it on to these fibers:
+
+```ruby
+class AppDataloader < GraphQL::Dataloader::AsyncDataloader
+  def get_fiber_variables = super.merge(current_user: Current.user)
+
+  def set_fiber_variables(variables)
+    Current.user = variables[:current_user]
+    super(variables.except(:current_user))
+  end
+end
+
+module CurrentUserTrace
+  def execute_multiplex(multiplex:)
+    Current.set(user: multiplex.queries.first.context[:current_user]) { super }
+  end
+end
+
+class AppSchema < GraphQL::Schema
+  use AppDataloader # in place of AsyncDataloader
+  trace_with CurrentUserTrace
+end
+```
+
+`on_connect` runs once, but a connection can stay open for days, and its operations and updates keep getting the same user object. Reload it from time to time if your `authorized?` methods depend on its columns:
+
+```ruby
+revalidate_every: 60,
+on_revalidate: ->(context) { context[:current_user].reload.active? },
+```
+
+A user that was deleted makes `reload` raise, which closes the connection too.
 
 ### Authenticating with a Rails session cookie
 
