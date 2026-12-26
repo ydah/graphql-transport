@@ -79,27 +79,29 @@ module GraphQL
         end
 
         # An error here must not end the listener.
-        def reconnected
-          @on_reconnect&.each(&:call)
-          Instrumentation.instrument("broker", { event: :reconnect })
+        def report(event, **payload)
+          @on_reconnect&.each(&:call) if event == :reconnect
+          Instrumentation.instrument("broker", { event: event, **payload })
         rescue StandardError => e
           Console.error(self, e)
         end
 
         def listen
           delay = 1
-          reconnecting = false
+          lost_at = nil
           loop do
             connect
             @connecting.close
-            reconnected if reconnecting
+            report(:reconnect, duration: now - lost_at) if lost_at
+            lost_at = nil
             delay = 1
             loop { dispatch(*receive) }
           rescue StandardError => e # also of the application, such as a proc for the password
             Console.warn(self, "Subscriber connection lost, reconnecting in #{delay}s", e)
             @connecting.close
             disconnect
-            reconnecting = true
+            report(:disconnect, error: e) unless lost_at
+            lost_at ||= now
             sleep delay
             delay = [delay * 2, MAX_RECONNECT_DELAY].min
           end

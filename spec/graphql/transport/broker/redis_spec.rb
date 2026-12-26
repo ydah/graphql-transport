@@ -110,7 +110,8 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     proxy = SilentProxy.new(URI(url).host, URI(url).port || 6379)
     reconnects = 0
     broker = described_class.new(url: URI(url).tap { |uri| uri.port = proxy.port }.to_s)
-    ActiveSupport::Notifications.subscribed(->(*) { reconnects += 1 }, "broker.graphql_transport") do
+    count = ->(*, payload) { reconnects += 1 if payload[:event] == :reconnect }
+    ActiveSupport::Notifications.subscribed(count, "broker.graphql_transport") do
       broker.subscribe(channel) { |payload| received << payload }
       wait_until { subscribers == 1 }
       sleep 0.7
@@ -142,16 +143,35 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     broker&.close
   end
 
-  it "publishes broker.graphql_transport when it reconnects" do
+  it "publishes broker.graphql_transport when it loses the connection and when it has a new one" do
     events = []
     callback = ->(_name, _start, _finish, _id, payload) { events << payload }
     ActiveSupport::Notifications.subscribed(callback, "broker.graphql_transport") do
       subscriber.subscribe(channel) { |payload| received << payload }
       wait_until { subscribers == 1 }
       kill_subscriber_connection
-      wait_until { events.any? }
+      wait_until { events.size == 2 }
     end
-    expect(events).to eq([{ event: :reconnect }])
+    expect(events).to match([{ event: :disconnect, error: a_kind_of(RedisClient::ConnectionError) },
+                             { event: :reconnect, duration: be_between(1, 5) }])
+  end
+
+  it "publishes one disconnect however many attempts to connect fail" do
+    events = []
+    attempts = 0
+    password = lambda do |_username|
+      attempts += 1
+      raise "the secret store is down" if attempts <= 2
+    end
+    broker = described_class.new(url: url, password: password)
+    ActiveSupport::Notifications.subscribed(->(*, payload) { events << payload }, "broker.graphql_transport") do
+      broker.subscribe(channel) { |payload| received << payload }
+      wait_until(timeout: 8) { subscribers == 1 && events.size > 1 }
+    end
+    expect(events).to match([{ event: :disconnect, error: have_attributes(message: "the secret store is down") },
+                             { event: :reconnect, duration: be_between(3, 8) }])
+  ensure
+    broker.close
   end
 
   it "connects again after any error, such as one of a password proc" do
@@ -170,8 +190,8 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     broker.close
   end
 
-  it "goes on when a subscriber of the reconnect event raises an error" do
-    expect(Console).to receive(:error).at_least(:once)
+  it "goes on when a subscriber of these events raises an error" do
+    expect(Console).to receive(:error).twice
     ActiveSupport::Notifications.subscribed(->(*) { raise "metrics are down" }, "broker.graphql_transport") do
       subscriber.subscribe(channel) { |payload| received << payload }
       kill_subscriber_connection

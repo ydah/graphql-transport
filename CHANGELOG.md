@@ -2,6 +2,7 @@
 
 ### Added
 
+- `broker.graphql_transport` tells when a process loses its connection to Redis or PostgreSQL, with the `error`, and for how long it received no events, with the `duration` of `event: :reconnect`
 - `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol, and with `single_connection: true` in its single connection mode
 - `GraphQL::Transport::HTTP::App`, GraphQL over HTTP for queries and mutations, and with `max_upload_bytes:` for file uploads
 - `max_batch_size:` of `GraphQL::Transport::HTTP::App` accepts several operations in one request, as Apollo Client's `BatchHttpLink` sends them

@@ -374,9 +374,9 @@ ActiveSupport::Notifications があれば、次のイベントを発行する。
 | `operation.graphql_transport` | 操作の種類、操作名、所要時間 |
 | `deliver.graphql_transport` | トピック、配信した件数、所要時間 |
 | `disconnect.graphql_transport` | close コード、接続の継続時間 |
-| `broker.graphql_transport` | 再接続 |
+| `broker.graphql_transport` | 切断、再接続 |
 
-`GraphQL::Transport.stats` で、そのプロセスの接続数（WebSocket と SSE）、操作の数、トピックの数、送信キューの最大長を返す（2026-12-23 に実装）。`broker.graphql_transport` は再接続（`event: :reconnect`）だけを発行する。受信の遅延は測らない。発行したプロセスと受信したプロセスのホストが違うと、時計のずれが遅延に混ざるためである。
+`GraphQL::Transport.stats` で、そのプロセスの接続数（WebSocket と SSE）、操作の数、トピックの数、送信キューの最大長を返す（2026-12-23 に実装）。`broker.graphql_transport` は切断（`event: :disconnect`、`error`）と再接続（`event: :reconnect`、受信できなかった秒数の `duration`）を発行する（切断は 2026-12-26 に追加）。接続の試行が続けて失敗しても、切断は1回だけ発行する。受信の遅延は測らない。発行したプロセスと受信したプロセスのホストが違うと、時計のずれが遅延に混ざるためである。
 
 サーバーの停止時には、各 Session に 1001（Going Away）を送ってから閉じる。graphql-ws のクライアントは 1001 なら再接続するので、ローリング再起動の間に購読が別のプロセスへ移る。ただし、既定の `shouldRetry` は CloseEvent だけを再試行の対象にするので、接続を受けるプロセスが 1 つもない間に再接続を試みたクライアントは、そこで購読を終える。2026-12-25 に、Node の組み込みの WebSocket を使う 200 本の接続で Falcon を再起動したところ、70 本が購読を失い、`shouldRetry: () => true` を付けると 200 本とも戻った。README には、この設定と、無音で切れた接続に気付くための設定を載せた。
 

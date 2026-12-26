@@ -412,7 +412,7 @@ When ActiveSupport::Notifications is loaded, these events are published:
 | `batch.graphql_transport` | `operations`, an array of `{ operation_name:, operation_type:, errors: }`, in place of an `operation` event for each. Those that were refused before they ran are not in it |
 | `deliver.graphql_transport` | `topic`, `count` (subscribers delivered to), `failed` (subscribers without a result because an error was raised) |
 | `disconnect.graphql_transport` | `transport`, `duration`, and for a WebSocket `code` (the close code the server sent, `nil` when the client closed), for SSE `reason` (why the server cut the response off, such as `the client reads too slowly`, otherwise `nil`) |
-| `broker.graphql_transport` | `event: :reconnect` |
+| `broker.graphql_transport` | `event: :disconnect` and `error` when the process can no longer receive events from Redis or PostgreSQL, then once `event: :reconnect` and `duration`, the seconds in between. Events published in that time are lost. A connection that died without a sign is noticed up to 25 seconds later |
 
 With SSE, every operation is a connection. In the single connection mode a connection is a reserved stream. A refused SSE request publishes no `disconnect`. Queries and variables are never logged.
 
