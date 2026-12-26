@@ -80,6 +80,9 @@ RSpec.describe "on_disconnect", :async do
     end
 
     it "is called when the server stops the request although its response exists" do
+      # Only in Rails does another task make the response.
+      executor = Class.new { def self.wrap = yield }
+      allow(GraphQL::Transport::Executor).to receive_messages(application: double(executor: executor), verify!: nil)
       request = nil
       stop = lambda do |*|
         Async::Task.run(Fiber.scheduler) do |task|

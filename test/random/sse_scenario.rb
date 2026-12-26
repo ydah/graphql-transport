@@ -10,6 +10,10 @@ class SSEScenario < Scenario
   private
 
   def start
+    # As in Rails, where a task of its own makes the response, or not.
+    application = Struct.new(:executor).new(Class.new { def self.wrap = yield }) if chance(0.5)
+    GraphQL::Transport::Executor.define_singleton_method(:application) { application }
+    ActiveSupport::IsolatedExecutionState.isolation_level = :fiber
     @single = chance(0.6)
     @app = GraphQL::Transport::SSE::App.new(**options, keepalive: 0.01, single_connection: @single)
     @tokens = []

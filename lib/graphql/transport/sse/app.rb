@@ -55,15 +55,19 @@ module GraphQL
           refusal = refuse(request, methods: @methods) and return refusal
 
           verify_falcon!
-          # In a task of its own, because Rails' executor ends for the request's task only with the response. Until then
-          # it would keep the database connections and CurrentAttributes of on_connect and of the operation.
+          Executor.application ? respond_in_own_task(request) : respond(request)
+        end
+
+        private
+
+        # Rails' executor ends for the request's task only with the response. Until then it would keep the database
+        # connections and CurrentAttributes of on_connect and of the operation.
+        def respond_in_own_task(request)
           task = Async(finished: Async::Condition.new) { respond(request) }
           response = task.wait
         ensure
           abandon(task) if task && !response
         end
-
-        private
 
         # The server stopped the request, perhaps when its response existed already but had not been handed over.
         def abandon(task)

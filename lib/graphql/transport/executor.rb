@@ -10,13 +10,16 @@ module GraphQL
 
       # Called for every client before any code of the application runs for it.
       def self.verify!
-        return unless defined?(::Rails.application) && ::Rails.application && Async::Task.current?
+        return unless application && Async::Task.current?
 
         raise GraphQL::Error, NEEDS_FIBERS if ActiveSupport::IsolatedExecutionState.isolation_level != :fiber
       end
 
+      # The Rails application, if there is one.
+      def self.application = (::Rails.application if defined?(::Rails.application))
+
       def self.wrap(&)
-        application = ::Rails.application if defined?(::Rails.application)
+        application = self.application
         application ? application.executor.wrap(&) : yield
       end
     end
