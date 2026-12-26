@@ -13,6 +13,7 @@
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - `on_disconnect:` is called with what `on_connect` returned when a WebSocket or SSE connection has ended, for example to show who is online
 - `connection_key:` and `AppSchema.subscriptions.disconnect(key)` close the connections of a user in every process at once, for example when the user is suspended
+- `use GraphQL::Transport::Subscriptions, reconnect_clients: true` disconnects the clients that may have missed an event while the broker had no connection, so that they connect again and load the current state
 - Connections close with 1001 when the server stops
 - Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected, and over SSE an operation did too
 - The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`. `disconnect` has the `reason` when the server cut the response off
@@ -46,6 +47,7 @@
 
 ### Fixed
 
+- An error that a subscriber of the `broker.graphql_transport` event raised ended the listener, and the process received no more events
 - When two schemas shared a broker, only the one that subscribed to a topic last got its events. The channels now have the name of the schema: `graphql-transport:event:<schema>:<topic>`
 - With the Redis and PostgreSQL brokers, the first subscribers of a process missed the events of the moment until the broker had connected
 - A `trigger` or a `subscription_scope` with a binary string, such as a request header, missed the subscribers when the text was not ASCII

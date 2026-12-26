@@ -20,6 +20,9 @@ module GraphQL
         def unsubscribe(channel) = raise NotImplementedError
         def close = nil
 
+        # The block is called whenever events may have been lost.
+        def on_reconnect(&block) = @on_reconnect = [*@on_reconnect, block]
+
         private
 
         def dispatch(channel = nil, payload = nil)

@@ -78,13 +78,21 @@ module GraphQL
           @listener = Async::Task.run(scheduler, transient: true, annotation: "graphql-transport listener") { listen }
         end
 
+        # An error here must not end the listener.
+        def reconnected
+          @on_reconnect&.each(&:call)
+          Instrumentation.instrument("broker", { event: :reconnect })
+        rescue StandardError => e
+          Console.error(self, e)
+        end
+
         def listen
           delay = 1
           reconnecting = false
           loop do
             connect
             @connecting.close
-            Instrumentation.instrument("broker", { event: :reconnect }) if reconnecting
+            reconnected if reconnecting
             delay = 1
             loop { dispatch(*receive) }
           rescue *errors => e

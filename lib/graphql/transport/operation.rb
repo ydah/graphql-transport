@@ -11,6 +11,7 @@ module GraphQL
 
       def unbind_subscription(_operation_id, _subscription_id) = connection.finish(self)
       def deliver(_operation_id, payload) = connection.deliver(id, payload)
+      def interrupt = connection.interrupt
     end
   end
 end

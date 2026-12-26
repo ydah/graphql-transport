@@ -154,6 +154,69 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     expect(events).to eq([{ event: :reconnect }])
   end
 
+  it "goes on when a subscriber of the reconnect event raises an error" do
+    expect(Console).to receive(:error).at_least(:once)
+    ActiveSupport::Notifications.subscribed(->(*) { raise "metrics are down" }, "broker.graphql_transport") do
+      subscriber.subscribe(channel) { |payload| received << payload }
+      kill_subscriber_connection
+      wait_until { subscribers.zero? }
+      wait_until { subscribers == 1 }
+      publisher.publish(channel, "after reconnect")
+      expect(received.pop(timeout: 2)).to eq("after reconnect")
+    end
+  end
+
+  describe "with reconnect_clients: true" do
+    include SessionHelpers
+
+    let(:schema) do
+      broker = subscriber
+      Class.new(GraphQL::Schema) do
+        query TestApp::QueryType
+        subscription TestApp::SubscriptionType
+        use GraphQL::Transport::Subscriptions, broker: broker, reconnect_clients: true
+      end
+    end
+
+    def drop
+      wait_until { admin.call("CLIENT", "LIST").include?(" name=#{client_name} ") }
+      kill_subscriber_connection
+    end
+
+    it "makes the clients that may have missed something connect again" do
+      key = ->(context) { context[:user] }
+      subscribed = acknowledged(schema: schema)
+      subscribe_post(subscribed, "1", client_name, "post { title }")
+      settle(subscribed)
+      keyed = acknowledged(schema: schema, connection_key: key)
+      idle = acknowledged(schema: schema, user: nil, connection_key: key)
+      drop
+      [subscribed, keyed].each do |socket|
+        expect(socket.receive(timeout: 15)).to eq("close" => [1012, "Service restart"])
+      end
+      settle(idle)
+    end
+
+    it "aborts responses with Server-Sent Events, also in the single connection mode" do
+      app = GraphQL::Transport::SSE::App.new(schema: schema, allowed_origins: :any, single_connection: true)
+      request = lambda do |method, path = "/"|
+        query = "subscription { postUpdated(id: \"#{client_name}\") { post { title } } }"
+        input = JSON.generate(query: query, extensions: { operationId: "1" })
+        app.call(Rack::MockRequest.env_for(path, method: method, input: input, "CONTENT_TYPE" => "application/json",
+                                                 "HTTP_ACCEPT" => "text/event-stream"))
+      end
+      single = request.call("POST").last
+      path = "/?token=#{request.call("PUT").last.first}"
+      shared = request.call("GET", path).last
+      expect(request.call("POST", path).first).to eq(202)
+      drop
+      [single, shared].each do |body|
+        expect { 3.times { body.read } }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted, /missed events/)
+      end
+      expect(schema.subscriptions.topic_count).to eq(0)
+    end
+  end
+
   it "lets Transport::Subscriptions release the channel when the last subscriber leaves" do
     broker = subscriber
     schema = Class.new(GraphQL::Schema) do

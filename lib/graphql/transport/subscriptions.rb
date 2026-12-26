@@ -28,8 +28,10 @@ module GraphQL
       attr_reader :broker, :connections
 
       # concurrency is how many subscribers' results of one event run at the same time. With shared_dataloader, a result
-      # finds in the dataloader what those before it loaded for the same event.
-      def initialize(broker: Broker::Memory.new, concurrency: 1, shared_dataloader: false, **rest)
+      # finds in the dataloader what those before it loaded for the same event. With reconnect_clients, clients that may
+      # have missed an event, because the broker lost its connection, are disconnected, so that they connect again.
+      def initialize(broker: Broker::Memory.new, concurrency: 1, shared_dataloader: false, reconnect_clients: false,
+                     **rest)
         verify!(broker, concurrency, rest.keys - INHERITED_OPTIONS)
         super(**rest)
         @broker = broker
@@ -40,6 +42,7 @@ module GraphQL
         @queries = {} # subscription id => GraphQL::Query
         @events = {} # topic => { fingerprint => { event => true } }, so that removing one takes constant time
         Stats.track(self)
+        broker.on_reconnect { interrupt_sessions } if reconnect_clients
       end
 
       def topic_count = @events.size
@@ -90,6 +93,12 @@ module GraphQL
       end
 
       private
+
+      # A connection with a key may have missed a disconnect.
+      def interrupt_sessions
+        subscribed = @queries.each_value.map { |query| query.context[:transport][:session] }
+        Connections.close(subscribed | @connections.sessions, :interrupt)
+      end
 
       # The updates run on other database connections, which do not see what a transaction changed until it ends.
       def after_commit
