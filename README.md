@@ -96,7 +96,7 @@ Rails.application.routes.draw do
 end
 ```
 
-- In development, start the app with `bin/rails server -u falcon`. Without `-u`, Rails prefers Puma if it is in the Gemfile, and a request for a WebSocket or SSE raises an error that says so.
+- In development, start the app with `bin/rails server -u falcon`. Without `-u`, Rails prefers Puma if it is in the Gemfile, and a request for a WebSocket or SSE raises an error that says so. `falcon serve` on macOS crashes at the first PostgreSQL connection, with or without this gem; set `PGGSSENCMODE=disable` there.
 - The app needs `config.active_support.isolation_level = :fiber`. Falcon runs every request of a process in one thread, and with `:thread` one client would run with the `CurrentAttributes` and the database connection of another. Falcon sets this itself unless your Gemfile has `require: false` for it. An app that runs in Falcon without it gets an error at the first request.
 - Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader, with graphql 2.6.5 or later. In older versions an operation stops forever in Falcon when a source waits for the database. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
 - Operations, updates and the callbacks run in the application's executor. Database connections that they lease go back to the pool when they end, and not when the client disconnects. Fields that a dataloader resolves run in fibers of their own, so call `with_connection` there instead of `lease_connection`.
