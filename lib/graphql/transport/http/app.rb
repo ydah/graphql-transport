@@ -31,8 +31,7 @@ module GraphQL
       class App
         include Endpoint
 
-        INVALID_UPLOAD = "Invalid GraphQL multipart request. It needs operations (one, not a batch), map, and the " \
-                         "files that map names"
+        INVALID_UPLOAD = "Invalid GraphQL multipart request. It needs operations, map and the files that map names"
 
         def initialize(**)
           @config = Config.new(**)
@@ -52,23 +51,22 @@ module GraphQL
 
         def run(request, type)
           with_payload(request) do |payload|
-            batch = payload.is_a?(Array)
-            invalid = payload ? (batch_error(payload) if batch) : "Invalid GraphQL request"
-            next respond(type, 400, error(invalid)) if invalid
+            problem = problem(payload, "Invalid GraphQL request")
+            next respond(type, 400, error(problem)) if problem
 
             context = Execution.connect(@config, nil, request) or next text_response(403, "Forbidden")
-            next execute(request, type, payload, context) unless batch
-
-            allowed = allowed_operations(request)
-            respond(type, 200, Execution.run_all(@config, payload, context: context, allowed: allowed))
+            execute(request, type, payload, context)
           end
         end
 
-        def batch_error(operations)
+        def problem(payload, invalid)
+          return invalid unless request?(payload)
+          return unless payload.is_a?(Array)
+
           max = @config.max_batch_size
           return "This endpoint takes no batches, because max_batch_size is not set" unless max
 
-          "At most #{max} operations per request" if operations.size > max
+          "At most #{max} operations per request" if payload.size > max
         end
 
         # Some clients, such as Apollo's BatchHttpLink, send the operations of a short time as one array.
@@ -112,7 +110,8 @@ module GraphQL
             return text_response(413, "Request exceeds #{@config.max_upload_bytes} bytes, " \
                                       "or #{@config.max_message_bytes} without its files")
           end
-          return respond(type, 400, error(INVALID_UPLOAD)) unless Execution.request?(payload)
+          problem = problem(payload, INVALID_UPLOAD)
+          return respond(type, 400, error(problem)) if problem
 
           execute(request, type, payload, context)
         ensure
@@ -120,7 +119,10 @@ module GraphQL
         end
 
         def execute(request, type, payload, context)
-          result = Execution.run(@config, payload, context: context, allowed: allowed_operations(request)) do |refused|
+          options = { context: context, allowed: allowed_operations(request) }
+          return respond(type, 200, Execution.run_all(@config, payload, **options)) if payload.is_a?(Array)
+
+          result = Execution.run(@config, payload, **options) do |refused|
             next unless refused == "mutation" && request.get?
 
             return respond(type, 405, error("A mutation needs a POST request"), "allow" => "POST")

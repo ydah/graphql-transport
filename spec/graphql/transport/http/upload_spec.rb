@@ -70,6 +70,25 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
     expect(seen.map(&:io)).to all(be_closed)
   end
 
+  it "puts the files into the operations of a batch" do
+    batch = Array.new(2) { { query: document, variables: { file: nil } } } << { query: "{ __typename }" }
+    places = { "0" => ["0.variables.file"], "1" => ["1.variables.file"] }
+    parts = [part("operations", JSON.generate(batch)), map(places),
+             part("0", "one", filename: "a", type: "x/y"), part("1", "two", filename: "b", type: "x/y")]
+    status, body = request(app(max_batch_size: 3), *parts, headers: preflight)
+    expect([status, JSON.parse(body)]).to eq([200, [{ "data" => { "add" => ["a x/y one"] } },
+                                                    { "data" => { "add" => ["b x/y two"] } },
+                                                    { "data" => { "__typename" => "Query" } }]])
+    expect(seen.map(&:io)).to all(be_closed)
+    expect(request(app(max_batch_size: 2), *parts, headers: preflight)).to match([400, /At most 2/])
+    expect(request(app, *parts, headers: preflight)).to match([400, /takes no batches/])
+    wrong = ["variables.file", "0", "0.variables", "2.variables.file", "3.variables.file", "0.query"]
+    statuses = wrong.map do |path|
+      request(app(max_batch_size: 3), parts[0], map({ "0" => [path] }), parts[2], headers: preflight).first
+    end
+    expect(statuses).to all(eq(400))
+  end
+
   it "limits the places that share a file, because each one opens it" do
     limit = Rack::Utils.multipart_file_limit
     places = Array.new(limit + 1) { |i| "variables.input.files.#{i}" }
