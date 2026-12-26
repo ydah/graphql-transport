@@ -45,8 +45,8 @@ module GraphQL
           end
         end
 
-        # Returns the GraphQL request with an Upload in every place that the map names, or nil when it is malformed.
-        # Adds every file it creates to files.
+        # Returns the GraphQL request, or a batch of them, with an Upload in every place that the map names, or nil when
+        # it is malformed. Adds every file it creates to files.
         def self.parse(request, files, max_upload_bytes:, max_message_bytes:)
           raise TooLarge if request.content_length.to_i > max_upload_bytes
 
@@ -98,7 +98,7 @@ module GraphQL
           raise TooLarge if texts.sum(&:bytesize) > max_bytes
 
           values = texts.map { |text| JSON.parse(text) }
-          values.all?(Hash) ? values : raise(Invalid)
+          values.last.is_a?(Hash) ? values : raise(Invalid)
         end
         private_class_method :json
 
@@ -113,10 +113,10 @@ module GraphQL
         end
         private_class_method :upload
 
-        # A path leads to a null in the variables.
+        # A path leads to a null in the variables. In a batch it starts with the index of the operation.
         def self.place(operations, path, upload)
           *keys, last = path.split(".")
-          raise Invalid unless keys.first == "variables"
+          raise Invalid unless keys[operations.is_a?(Array) ? 1 : 0] == "variables"
 
           parent = keys.reduce(operations) { |value, key| value.fetch(key_of(value, key)) }
           last = key_of(parent, last)

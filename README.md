@@ -242,7 +242,7 @@ The options are `schema:`, `allowed_origins:`, `on_connect:`, `max_message_bytes
 
 Set `max_batch_size:` to accept an array of up to that many operations in one request, as Apollo Client's `BatchHttpLink` sends them. The response is the array of their responses, in the same order and with status 200. It is `nil` by default, which refuses arrays with 400.
 
-The operations run together with graphql-ruby's `multiplex`: they share a dataloader, so a record that several of them select is loaded once, and the schema's `max_complexity` limits their sum. If the sum is higher, every operation fails, and if a resolver raises an error that the schema does not rescue, so does the request. `on_connect` runs once, and each operation gets a copy of its Hash. If you limit how often a client may call something, such as a login, count operations and not requests. An operation with files cannot be in a batch.
+The operations run together with graphql-ruby's `multiplex`: they share a dataloader, so a record that several of them select is loaded once, and the schema's `max_complexity` limits their sum. If the sum is higher, every operation fails, and if a resolver raises an error that the schema does not rescue, so does the request. `on_connect` runs once, and each operation gets a copy of its Hash. If you limit how often a client may call something, such as a login, count operations and not requests.
 
 #### File uploads
 
@@ -259,7 +259,7 @@ def add_avatar(image:) # has io, filename and content_type, which the client cho
 end
 ```
 
-The file is deleted when the operation ends, so copy it if a job reads it later. `on_connect` runs before the files are read. `max_message_bytes` limits the request without its files.
+The file is deleted when the operation ends, so copy it if a job reads it later. `on_connect` runs before the files are read. `max_message_bytes` limits the request without its files. With `max_batch_size:`, a batch can have files too.
 
 Browsers let any site send a form to yours without a CORS request, so a request with files needs a header that a form cannot have: `GraphQL-Require-Preflight` or Apollo's `Apollo-Require-Preflight`, with any value.
 
