@@ -14,6 +14,10 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        graphql: [released, main]
     services:
       redis:
         image: redis:7
@@ -31,6 +35,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rm Gemfile.lock
+      - name: Use the development version of graphql-ruby
+        if: matrix.graphql == 'main'
+        run: echo 'gem "graphql", github: "rmosolgo/graphql-ruby", branch: "master"' >> Gemfile
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "4.0"
