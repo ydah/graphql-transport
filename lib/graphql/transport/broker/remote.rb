@@ -15,19 +15,27 @@ module GraphQL
         HEARTBEAT = 15
         TIMEOUT = 10
         MAX_RECONNECT_DELAY = 30
+        FIRST_CONNECTION = 2 # seconds that #subscribe waits for the process's first connection
         IDLE = 1 # seconds after which #publish asks the server whether the connection still works
 
         def initialize
           super
           @handlers = {}
           @listener = nil
+          @connecting = Thread::Queue.new # closed after the first attempt
           @publish_lock = Thread::Mutex.new
           @published_at = nil
         end
 
+        # A client is told that it is connected after this, and should then miss nothing. A blocking fiber cannot wait
+        # for the listener.
         def subscribe(channel, &handler)
           @handlers[channel] = handler
           start_listener unless @listener
+          return if @connecting.closed? || !Fiber.current_scheduler
+
+          @connecting.pop(timeout: FIRST_CONNECTION)
+          @connecting.close
         end
 
         def unsubscribe(channel)
@@ -75,11 +83,13 @@ module GraphQL
           reconnecting = false
           loop do
             connect
+            @connecting.close
             Instrumentation.instrument("broker", { event: :reconnect }) if reconnecting
             delay = 1
             loop { dispatch(*receive) }
           rescue *errors => e
             Console.warn(self, "Subscriber connection lost, reconnecting in #{delay}s", e)
+            @connecting.close
             disconnect
             reconnecting = true
             sleep delay

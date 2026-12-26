@@ -45,6 +45,13 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
     expect(received.pop(timeout: 0.2)).to be_nil
   end
 
+  it "delivers what is published as soon as the first #subscribe has returned" do
+    publisher.publish("nobody", "connects")
+    subscriber.subscribe(channel) { |payload| received << payload }
+    publisher.publish(channel, "at once")
+    expect(received.pop(timeout: 2)).to eq("at once")
+  end
+
   it "stops delivering after unsubscribe" do
     listen
     subscriber.unsubscribe(channel)

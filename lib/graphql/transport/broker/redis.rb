@@ -28,7 +28,7 @@ module GraphQL
 
         def subscribe(channel, &)
           super
-          send_command("SUBSCRIBE", channel)
+          send_command("SUBSCRIBE", channel) if @handlers.key?(channel) # or the client left meanwhile
         end
 
         def unsubscribe(channel)
@@ -54,7 +54,10 @@ module GraphQL
 
         def connect
           @pubsub = @config.new_client.pubsub
-          @send_lock.synchronize { @pubsub.call("SUBSCRIBE", *@handlers.keys) } unless @handlers.empty?
+          return if @handlers.empty?
+
+          @send_lock.synchronize { @pubsub.call("SUBSCRIBE", *@handlers.keys) }
+          @pubsub.next_event(TIMEOUT) # the answer, after which nothing is missed
         end
 
         def disconnect

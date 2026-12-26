@@ -17,13 +17,56 @@ RSpec.describe "connection_key", :async do
       alices.each { |socket| expect(socket.receive).to eq("close" => [4403, "Forbidden"]) }
       settle(*others)
       sessions.first(2).each { |socket, task| socket.disconnect && task.wait }
-      expect(channels).to eq(["graphql-transport:connection:bob"])
+      expect(channels).to eq(["graphql-transport:connection:TestApp::Schema:bob"])
     end
 
     it "compares the key as text" do
       socket = acknowledged(**options, connection_key: ->(_context) { 42 })
       disconnect("42")
       expect(socket.receive).to eq("close" => [4403, "Forbidden"])
+    end
+
+    it "compares the bytes of a key, whose encoding a broker does not keep" do
+      ["Zoë", "Zoë".b].permutation(2) do |given, asked|
+        socket = acknowledged(**options, connection_key: ->(_context) { given })
+        disconnect(asked)
+        expect(socket.receive).to eq("close" => [4403, "Forbidden"])
+      end
+    end
+
+    it "compares the bytes of a topic too" do
+      socket = acknowledged
+      subscribe_post(socket, "1", "Zoë", "post { title }")
+      settle(socket)
+      TestApp::Schema.subscriptions.trigger(:post_updated, { id: "Zoë".b }, { "id" => "1", "title" => "x" })
+      expect(socket.receive.dig("payload", "data", "postUpdated", "post", "title")).to eq("x")
+    end
+
+    it "closes the connections of its own schema when two share a broker" do
+      schemas = %w[FirstSchema SecondSchema].map do |name|
+        stub_const(name, Class.new(GraphQL::Schema))
+        shared = broker
+        Object.const_get(name).class_eval do
+          query TestApp::QueryType
+          subscription TestApp::SubscriptionType
+          use GraphQL::Transport::Subscriptions, broker: shared
+        end
+        Object.const_get(name)
+      end
+      first, second = schemas.map { |schema| acknowledged(schema: schema, **options) }
+      [first, second].each { |socket| subscribe_post(socket, "1", "shared", "post { title }") }
+      settle(first, second)
+      schemas.first.subscriptions.trigger(:post_updated, { id: "shared" }, { "id" => "shared", "title" => "x" })
+      expect(first.receive.dig("payload", "data", "postUpdated", "post", "title")).to eq("x")
+      schemas.first.subscriptions.disconnect("alice")
+      expect(first.receive).to eq("close" => [4403, "Forbidden"])
+      settle(second)
+      schemas.last.subscriptions.disconnect("alice")
+      expect(second.receive).to eq("close" => [4403, "Forbidden"])
+    end
+
+    it "refuses a key that is an object, which no other process would have" do
+      expect { disconnect(Object.new) }.to raise_error(ArgumentError, /key of a connection.*Object/)
     end
 
     it "leaves nothing behind when the clients leave" do
@@ -79,6 +122,32 @@ RSpec.describe "connection_key", :async do
       expect([channels, TestApp::Schema.subscriptions.topic_count]).to eq([[], topics])
     end
 
+    it "goes on when closing one of the connections raises an error" do
+      users.replace(%w[alice alice alice])
+      bodies = Array.new(3) { request("POST").last }
+      failing = ->(*) { raise "metrics are down" }
+      expect(Console).to receive(:error).at_least(:once)
+      ActiveSupport::Notifications.subscribed(failing, "disconnect.graphql_transport") do
+        disconnect("alice")
+        sleep 0.01
+      end
+      bodies.each { |body| expect_aborted(body) }
+    end
+
+    it "does not keep a shared stream that closes while connection_key runs" do
+      keys = 0
+      options[:connection_key] = lambda do |context|
+        sleep 0.02 if (keys += 1) == 2 # for the operation
+        context[:user]
+      end
+      path = "/?token=#{request("PUT").last.first}"
+      body = request("GET", path).last
+      operation = Async { request("POST", path) }
+      body.close
+      operation.wait
+      expect(channels).to be_empty
+    end
+
     it "aborts a shared stream by the key of its reservation or of an operation" do
       %w[alice bob].each do |key|
         users.replace(%w[alice bob])
@@ -124,7 +193,7 @@ RSpec.describe "connection_key", :async do
   end
 
   it "refuses nil, which no connection has" do
-    expect { disconnect(nil) }.to raise_error(ArgumentError, /cannot be nil/)
+    expect { disconnect(nil) }.to raise_error(ArgumentError, /key of a connection.*NilClass/)
   end
 
   it "needs the plugin in the schema" do

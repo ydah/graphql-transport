@@ -46,6 +46,9 @@
 
 ### Fixed
 
+- When two schemas shared a broker, only the one that subscribed to a topic last got its events. The channels now have the name of the schema: `graphql-transport:event:<schema>:<topic>`
+- With the Redis and PostgreSQL brokers, the first subscribers of a process missed the events of the moment until the broker had connected
+- A `trigger` or a `subscription_scope` with a binary string, such as a request header, missed the subscribers when the text was not ASCII
 - `trigger` inside a transaction of Active Record sends its event after the commit. Subscribers got the old values of an updated record and nothing for a new one, and also got events of changes that were rolled back
 - `Rails.error`, and with it an error tracker, hears of an error that an update raises, and of an event whose record is gone. They were only logged, although the subscribers miss the event. The `deliver` event has the number of such subscribers as `failed`
 - The `operation` event has the name of an operation also when the client sends no `operationName`, which it may leave out for a document with a single operation
