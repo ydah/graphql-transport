@@ -26,6 +26,7 @@
 
 - Mistakes in the configuration raise an `ArgumentError` when the application boots: an `on_connect:` or `on_revalidate:` that takes another number of arguments, `persisted_documents:` in a form in which no id is found, and a wrong or misspelled option of `use GraphQL::Transport::Subscriptions`. Clients got a 4500, or `PersistedQueryNotFound`, and a misspelled option had no effect
 - `GraphQL::Transport::SSE::App` raises an error in another server than Falcon, as `WebSocket::App` does. In Puma each open response kept a thread, so a few subscribers stopped the whole application
+- The errors for a batch without `max_batch_size:` and for a malformed upload say what is wrong instead of "Invalid GraphQL request"
 - A client from another origin gets 403 with the text "This Origin is not in allowed_origins" instead of "Forbidden"
 - A Rails application in Falcon with `isolation_level = :thread` gets an error. Clients served at the same time ran with each other's `CurrentAttributes`
 - An `on_connect` that returns something else than a Hash, `false` or `nil`, and a schema with subscriptions but without the plugin, raise an error that says so

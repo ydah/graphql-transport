@@ -121,6 +121,7 @@ RSpec.describe GraphQL::Transport::HTTP::App do
       expect([[ping] * 3, [], [ping, 1], [[ping]], [ping, {}]].map { |batch| post(batch, max_batch_size: 2).first })
         .to all(eq(400))
       expect([post([ping]).first, post([ping], max_batch_size: 1).first]).to eq([400, 200])
+      expect(json(post([ping]))["errors"].first["message"]).to match(/takes no batches/)
       expect(post([ping], on_connect: ->(*) { false }, max_batch_size: 1).first).to eq(403)
     end
 
