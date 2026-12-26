@@ -110,6 +110,10 @@ RSpec.describe GraphQL::Transport::HTTP::App do
       expect(json(post([cases[3].first], max_batch_size: 1))).to match([cases[3].last])
     end
 
+    it "still takes one operation without an array" do
+      expect(json(post(ping, max_batch_size: 2))).to eq({ "data" => { "ping" => "pong" } })
+    end
+
     it "refuses more operations than that, an array with anything else in it, and by default every array" do
       expect(json(post([ping] * 3, max_batch_size: 2))).to eq(
         { "errors" => [{ "message" => "At most 2 operations per request" }] }

@@ -64,6 +64,7 @@ RSpec.describe GraphQL::Transport::PersistedDocuments do
   it "runs any other document too, unless only persisted ones are allowed" do
     [{ query: "{ ping }" }, { query: "{ ping }", documentId: hash }]
       .each { |payload| expect(post(payload).last).to eq({ "data" => { "ping" => "pong" } }), payload.to_s }
+    expect(post({ query: "" }).last["errors"].first["message"]).to eq("Unexpected end of document")
     only = { persisted_documents_only: true }
     [{ query: "{ ping }" }, { query: "" }, { query: "{ ping }", documentId: "nope" }]
       .each { |payload| expect(post(payload, **only).last).to eq(not_found), payload.to_s }

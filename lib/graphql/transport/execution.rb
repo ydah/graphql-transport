@@ -101,10 +101,10 @@ module GraphQL
       end
       private_class_method :execute_all
 
-      # For the events. A client may leave the name out of a request whose document has only one operation.
+      # For the events. graphql-ruby names the only operation of a document although the client did not.
       def self.describe(result)
-        operation = result.query.selected_operation
-        { operation_name: operation&.name || result.query.operation_name, operation_type: operation&.operation_type,
+        query = result.query
+        { operation_name: query.operation_name, operation_type: query.selected_operation&.operation_type,
           errors: result.to_h.fetch("errors", []).size }
       end
       private_class_method :describe

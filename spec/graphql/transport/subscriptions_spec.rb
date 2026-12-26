@@ -262,6 +262,12 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
       expect(wrapped).to eq(4) # on_connect, the operation, reading the event's object, the update
     end
 
+    it "does without one, as in a script that loads only a part of Rails" do
+      stub_const("Rails", Struct.new(:application).new(nil))
+      ActiveSupport::IsolatedExecutionState.isolation_level = :thread
+      expect(acknowledged).to be_a(FakeSocket)
+    end
+
     it "refuses to mix up the clients of a thread" do
       stub_const("Rails", Struct.new(:application).new(double))
       ActiveSupport::IsolatedExecutionState.isolation_level = :thread
