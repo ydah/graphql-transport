@@ -25,6 +25,7 @@
 ### Changed
 
 - Mistakes in the configuration raise an `ArgumentError` when the application boots: an `on_connect:` or `on_revalidate:` that takes another number of arguments, `persisted_documents:` in a form in which no id is found, and a wrong or misspelled option of `use GraphQL::Transport::Subscriptions`. Clients got a 4500, or `PersistedQueryNotFound`, and a misspelled option had no effect
+- A Rails application in Falcon with `isolation_level = :thread` gets an error. Clients served at the same time ran with each other's `CurrentAttributes`
 - An `on_connect` that returns something else than a Hash, `false` or `nil`, and a schema with subscriptions but without the plugin, raise an error that says so
 - WebSocket compression (permessage-deflate) is no longer negotiated. With the timers now in one task, an idle connection takes about 200 KB instead of 440 KB
 - A WebSocket message takes one write to the network instead of two, and messages that wait together go out together, up to 16 KB. An SSE response sends the events that wait together, and the end of the response, in one write
