@@ -43,8 +43,6 @@ module GraphQL
 
         private
 
-        def errors = [RedisClient::Error]
-
         # The client connects again by itself for the next command.
         def check_publisher
           @publisher.call("PING")

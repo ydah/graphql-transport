@@ -47,6 +47,7 @@
 
 ### Fixed
 
+- An unexpected error while the Redis or PostgreSQL broker connected, such as one of a `password:` proc, ended the listener, and the process received no events
 - An error that a subscriber of the `broker.graphql_transport` event raised ended the listener, and the process received no more events
 - When two schemas shared a broker, only the one that subscribed to a topic last got its events. The channels now have the name of the schema: `graphql-transport:event:<schema>:<topic>`
 - With the Redis and PostgreSQL brokers, the first subscribers of a process missed the events of the moment until the broker had connected

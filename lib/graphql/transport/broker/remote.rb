@@ -9,7 +9,7 @@ module GraphQL
       # A broker with a server between the processes. One task per process receives every event and reconnects with
       # backoff. Delivery is at most once: events published while its connection is down are lost.
       # Subclasses connect in #connect, wait for one event in #receive ([channel, payload], or nil for anything else),
-      # and raise one of #errors when the connection fails. A connection can die without a sign, so #receive asks the
+      # and raise an error when the connection fails. A connection can die without a sign, so #receive asks the
       # server for one after HEARTBEAT seconds without an event, and fails when none comes within TIMEOUT seconds.
       class Remote < Base
         HEARTBEAT = 15
@@ -95,7 +95,7 @@ module GraphQL
             reconnected if reconnecting
             delay = 1
             loop { dispatch(*receive) }
-          rescue *errors => e
+          rescue StandardError => e # also of the application, such as a proc for the password
             Console.warn(self, "Subscriber connection lost, reconnecting in #{delay}s", e)
             @connecting.close
             disconnect

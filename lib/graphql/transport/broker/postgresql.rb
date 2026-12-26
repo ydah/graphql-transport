@@ -43,8 +43,6 @@ module GraphQL
 
         private
 
-        def errors = [PG::Error]
-
         def check_publisher
           query(@publisher, "SELECT 1") if @publisher && @publisher_pid == Process.pid
         rescue PG::Error
