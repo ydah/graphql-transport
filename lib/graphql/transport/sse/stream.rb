@@ -81,6 +81,7 @@ module GraphQL
 
         def shut_down = abort_with("the server is stopping or reloading its code")
         def revoke = abort_with("the client's access was revoked")
+        def interrupt = abort_with("the client may have missed events")
 
         # The server calls this when the response is over, whether it completed or the client went away.
         def close(_error = nil)

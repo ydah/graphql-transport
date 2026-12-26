@@ -112,6 +112,7 @@ module GraphQL
         ?broker: Broker::Base,
         ?concurrency: Integer,
         ?shared_dataloader: bool,
+        ?reconnect_clients: bool,
         **untyped
       ) -> void
 
@@ -125,6 +126,9 @@ module GraphQL
         def subscribe: (String channel) { (String payload) -> void } -> void
         def unsubscribe: (String channel) -> void
         def close: () -> void
+
+        # The block is called whenever events may have been lost.
+        def on_reconnect: () { () -> void } -> void
       end
 
       class Memory < Base

@@ -17,6 +17,15 @@ module GraphQL
         config.schema.subscriptions.connections.delete(session) if config.connection_key
       end
 
+      # Closing calls the application, whose error must not keep the other connections open.
+      def self.close(sessions, method)
+        sessions.each do |session|
+          session.public_send(method)
+        rescue StandardError => e
+          Console.error(self, "Closing a connection failed", e)
+        end
+      end
+
       # The same in every process, which an object's "#<User:0x...>" is not.
       def self.key(value)
         text = value.to_s
@@ -55,16 +64,11 @@ module GraphQL
 
       def disconnect(key) = @broker.publish(@channel_prefix + key, "")
 
+      def sessions = @keys.keys
+
       private
 
-      # Closing calls the application, whose error must not keep the other connections open.
-      def revoke(key)
-        @sessions[key]&.dup&.each_key do |session|
-          session.revoke
-        rescue StandardError => e
-          Console.error(self, "Closing a connection failed", e)
-        end
-      end
+      def revoke(key) = self.class.close(@sessions.fetch(key, {}).keys, :revoke)
     end
   end
 end
