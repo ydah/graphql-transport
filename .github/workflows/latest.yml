@@ -51,3 +51,22 @@ jobs:
       - run: npm ci
         working-directory: test/conformance
       - run: bundle exec rake conformance
+
+  rails:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rails: [released, main]
+    env:
+      BUNDLE_GEMFILE: gemfiles/rails.gemfile
+      RAILS: ${{ matrix.rails }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+      - run: bundle install
+      - run: bundle exec ruby -W0 test/rails/run.rb

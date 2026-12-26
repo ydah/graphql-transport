@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+# For test/rails/run.rb. RAILS=main takes the development version. It does not start from the Gemfile, because that
+# takes activesupport from another source.
+source "https://rubygems.org"
+
+gemspec path: ".."
+gem "falcon"
+
+if ENV["RAILS"] == "main"
+  gem "railties", github: "rails/rails", branch: "main"
+else
+  gem "railties"
+end

@@ -482,6 +482,10 @@ bundle exec rake               # specs and RuboCop
 (cd test/conformance && npm ci)
 bundle exec rake random        # clients that act in random orders; SEEDS=1..100 chooses them
 bundle exec rake conformance   # the graphql-ws and graphql-sse clients against Falcon, also with 2 processes
+
+# Changes the code of a Rails application that has open subscriptions; RAILS=main takes the development version of Rails
+export BUNDLE_GEMFILE=gemfiles/rails.gemfile
+bundle install && bundle exec ruby -W0 test/rails/run.rb
 ```
 
 The specs and the conformance tests need Redis on localhost:6379 (or `REDIS_URL`) and a local PostgreSQL database `graphql_transport_test` (or `POSTGRES_URL`). `compose.yml` starts Redis and PostgreSQL if they are not installed locally; its PostgreSQL needs `POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/graphql_transport_test`.
