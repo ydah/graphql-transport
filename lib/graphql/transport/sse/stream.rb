@@ -46,7 +46,14 @@ module GraphQL
           complete unless @subscription_id
         end
 
+        # Lets the application close the stream by the key it gives this context.
+        def register(context)
+          Connections.register(@config, self, context) unless closed?
+        end
+
         def bind_subscription(_operation_id, subscription_id)
+          return if closed?
+
           @shutdown.add(self)
           @subscription_id = subscription_id
         end
@@ -73,18 +80,26 @@ module GraphQL
         end
 
         def shut_down = abort_with("the server is stopping or reloading its code")
+        def revoke = abort_with("the client's access was revoked")
 
         # The server calls this when the response is over, whether it completed or the client went away.
         def close(_error = nil)
           @events.close
           Stats.delete(self)
           @shutdown.delete(self)
-          @config.schema.subscriptions.delete_subscription(@subscription_id) if @subscription_id
+          release_all
         ensure
           report_disconnect
         end
 
         private
+
+        # Both may wait for the broker, where the server may stop this task.
+        def release_all
+          @config.schema.subscriptions.delete_subscription(@subscription_id) if @subscription_id
+        ensure
+          Connections.forget(@config, self)
+        end
 
         # Once, although the stream may be closed several times.
         def report_disconnect
@@ -112,7 +127,7 @@ module GraphQL
           return @revalidate_at = nil if @events.closed? && @events.empty?
 
           @revalidate_at = now + @config.revalidate_every
-          abort_with("the client's access was revoked") unless contexts.all? do |context|
+          revoke unless contexts.all? do |context|
             Executor.wrap { @config.on_revalidate.call(context) }
           end
         rescue StandardError

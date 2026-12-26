@@ -65,6 +65,7 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 | `allowed_origins:` | required | Array of allowed `Origin` values, such as `https://app.example.com` without a trailing slash, or `:any`. A mismatching upgrade request gets HTTP 403 and the text "This Origin is not in allowed_origins". Add `http://localhost:3000` or the like for development. Requests without `Origin` (non-browser clients) are accepted |
 | `on_connect:` | `->(_payload, _request) { {} }` | Called with the `connection_init` payload and the upgrade request (`Rack::Request`). Return a Hash to use as the base context of every operation on the connection, or `false`/`nil` to close with 4403 |
 | `on_disconnect:` | `nil` | Called once with the Hash that `on_connect` returned, when the connection has ended; see [Knowing who is connected](#knowing-who-is-connected) |
+| `connection_key:` | `nil` | Called with the Hash that `on_connect` returned. The key it returns lets you [close the connection](#closing-the-connections-of-a-user) |
 | `connection_init_timeout:` | `3` | Seconds to wait for `connection_init` before closing with 4408 |
 | `keepalive:` | `25` | Seconds between server `ping` messages after `connection_ack`; `0` disables |
 | `pong_timeout:` | `10` | Seconds to wait for `pong` after a server `ping` before closing with 4408; `0` disables |
@@ -210,7 +211,7 @@ If you cannot, pass `single_connection: true` to also serve clients created with
 
 Requests are a `POST` with a JSON body, or a `GET` with `query`, `operationName` and `variables` parameters, which cannot run a mutation. Both need `Accept: text/event-stream`. The endpoint checks `Origin` but does not send CORS headers; add them with a middleware such as rack-cors for pages of other origins.
 
-The options `schema:`, `allowed_origins:`, `on_connect:`, `on_disconnect:` and `allowed_operations:` work as above, and these differ:
+The options `schema:`, `allowed_origins:`, `on_connect:`, `on_disconnect:`, `connection_key:` and `allowed_operations:` work as above, and these differ:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -380,6 +381,25 @@ on_disconnect: ->(context) { context[:connection].destroy! },
 It gets the same Hash, once for each WebSocket or SSE response that `on_connect` accepted, whether the client closed it, lost it, or the server did. A client that vanished without a sign counts as connected until the server notices, over a WebSocket after up to `keepalive` + `pong_timeout` seconds. An error that it raises is logged. A process that is killed calls nothing, and Falcon kills its workers 1 second after asking them to stop, so also remove entries that are older than your clients stay connected.
 
 Over SSE, every operation is a connection, and with `single_connection: true` `on_connect` also runs for each operation while `on_disconnect` runs once for the stream, with the Hash of its reservation. `GraphQL::Transport::HTTP::App` does not have the option.
+
+### Closing the connections of a user
+
+A connection stays open when its user logs out or loses access. Give the connections a key, and close them by it from anywhere: a controller, a job, a resolver or another process.
+
+```ruby
+connection_key: ->(context) { context[:current_user].id }, # an option of the WebSocket and the SSE endpoint
+```
+
+```ruby
+user.update!(suspended: true)
+AppSchema.subscriptions.disconnect(user.id)
+```
+
+A WebSocket closes with 4403 and an SSE response is aborted, as with `on_revalidate`. Clients such as `graphql-ws` connect again then, so `on_connect` has to refuse the user. In a transaction, the call takes effect after the commit, when `on_connect` sees the change.
+
+The key is compared as text, and a connection whose key is `nil` has none. The call goes through the broker of the schema, so with several processes it needs Redis or PostgreSQL. Like an event, it is lost for a process whose connection to the broker is down at that moment, and it misses a client whose `on_connect` is still running. Where that matters, set `revalidate_every:` too; it can then be long.
+
+With `single_connection: true`, a stream has the keys of its reservation and of every operation it ran, and each of them closes it.
 
 ### Instrumentation
 

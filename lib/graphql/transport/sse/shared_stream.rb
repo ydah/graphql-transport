@@ -29,6 +29,7 @@ module GraphQL
         def run(id, payload, allowed:)
           operation = @operations[id] = Operation.new(self, id)
           operation.context = yield or return false
+          register(operation.context)
           return unless running?(operation)
 
           response = execute(operation, payload, allowed)
@@ -57,11 +58,8 @@ module GraphQL
         end
 
         def close(_error = nil)
-          super
-        ensure
           @on_close.call
-          # In a task of its own, because the server may stop this one a second time.
-          Fiber.scheduler ? Async::Task.run(Fiber.scheduler) { release_operations }.wait : release_operations
+          super
         end
 
         private
@@ -82,7 +80,15 @@ module GraphQL
           finish(operation) unless operation.subscription_id
         end
 
+        # In a task of its own, because the server may stop this one a second time.
+        def release_all
+          return release_operations unless Fiber.scheduler
+
+          Async::Task.run(Fiber.scheduler) { release_operations }.wait
+        end
+
         def release_operations
+          Connections.forget(@config, self)
           @operations.values.each { |operation| release(operation) } # rubocop:disable Style/HashEachMethods
         end
 
