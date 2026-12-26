@@ -62,12 +62,24 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
   it "puts the files in place of the nulls that the map names, and deletes them afterwards" do
     places = { "0" => ["variables.file", "variables.input.files.2"], "1" => ["variables.input.files.0"] }
     status, body = request(app, operations({ file: nil, input: { files: [nil, nil, nil] } }), map(places),
-                           part("0", "", filename: "é.txt", type: "text/plain"),
+                           part("0", "one", filename: "é.txt", type: "text/plain"),
                            part("1", "two", filename: "b", type: "image/png"), headers: preflight)
     expect([status, JSON.parse(body)])
-      .to eq([200, { "data" => { "add" => ["é.txt text/plain ", "b image/png two", "é.txt text/plain "] } }])
+      .to eq([200, { "data" => { "add" => ["é.txt text/plain one", "b image/png two", "é.txt text/plain one"] } }])
     expect(seen.first.to_h.keys).to eq(%i[io filename content_type])
-    expect(seen.map { |upload| upload.io.path }).to all(be_nil)
+    expect(seen.map(&:io)).to all(be_closed)
+  end
+
+  it "limits the places that share a file, because each one opens it" do
+    limit = Rack::Utils.multipart_file_limit
+    places = Array.new(limit + 1) { |i| "variables.input.files.#{i}" }
+    files = %w[0 1].map { |name| part(name, "x", filename: name) }
+    statuses = [limit, limit + 1].map do |size|
+      paths = places.first(size).partition.with_index { |_, i| i.even? }
+      request(app(max_upload_bytes: 20_000), operations({ input: { files: [nil] * size } }),
+              map({ "0" => paths[0], "1" => paths[1] }), *files, headers: preflight).first
+    end
+    expect(statuses).to eq([200, 400])
   end
 
   it "refuses what another site's page can send without a CORS request" do

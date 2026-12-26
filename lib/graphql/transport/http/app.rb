@@ -116,7 +116,7 @@ module GraphQL
 
           execute(request, type, payload, context)
         ensure
-          files&.each(&:close!)
+          files&.each { |file| file.is_a?(Tempfile) ? file.close! : file.close }
         end
 
         def execute(request, type, payload, context)

@@ -53,15 +53,28 @@ module GraphQL
           request.set_header("rack.input", LimitedInput.new(request.body, max_upload_bytes))
           form = read_form(request, files)
           operations, map = json(form.values_at("operations", "map"), max_message_bytes)
+          verify_map(map)
           map.each do |name, paths|
-            raise Invalid unless paths.is_a?(Array) && paths.all?(String)
-
-            paths.each { |path| place(operations, path, upload(form[name])) }
+            paths.each_with_index do |path, index|
+              upload = upload(form[name])
+              upload = upload.with(io: File.new(upload.io.path, "rb").tap { |io| files << io }) if index.positive?
+              place(operations, path, upload)
+            end
           end
           operations
         rescue Invalid, JSON::ParserError
           nil
         end
+
+        # Places that share a file each open it, or the second one to read it would get nothing. So all places together
+        # have the limit that Rack has for files.
+        def self.verify_map(map)
+          raise Invalid unless map.values.all? { |paths| paths.is_a?(Array) && paths.all?(String) }
+
+          limit = Rack::Utils.multipart_file_limit
+          raise Invalid if limit.positive? && map.values.sum(&:size) > limit
+        end
+        private_class_method :verify_map
 
         # Rack forgets the files of a form that it fails to read, and fails with all kinds of errors: a Content-Type
         # without a value is a NoMethodError.
