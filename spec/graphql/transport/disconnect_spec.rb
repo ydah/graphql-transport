@@ -31,6 +31,12 @@ RSpec.describe "on_disconnect", :async do
       expect(gone).to eq([{ user: "alice" }])
     end
 
+    it "logs nothing when the application does not ask for it" do
+      acknowledged
+      expect(Console).not_to receive(:error)
+      finish
+    end
+
     it "logs an error, and the session still ends" do
       acknowledged(on_disconnect: ->(_context) { raise "failed" })
       expect(Console).to receive(:error).with(anything, an_object_having_attributes(message: "failed"))
@@ -54,6 +60,13 @@ RSpec.describe "on_disconnect", :async do
       body = app.call(env("POST", input: JSON.generate(query: "subscription { greeted { greeting } }"))).last
       expect(gone).to be_empty
       2.times { body.close }
+      expect(gone).to eq([{ user: "alice" }])
+    end
+
+    it "is called without a server too, as in a test with rack-test" do
+      Thread.new do
+        app.call(env("POST", input: JSON.generate(query: "{ ping }"))).last.close
+      end.join
       expect(gone).to eq([{ user: "alice" }])
     end
 

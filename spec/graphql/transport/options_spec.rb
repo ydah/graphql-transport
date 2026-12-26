@@ -10,7 +10,7 @@ RSpec.describe GraphQL::Transport::Options do
       [
         # As a String, it would allow every origin that is a part of it, such as https://app.example.co.
         { allowed_origins: "https://app.example.com" }, { allowed_origins: nil }, { allowed_origins: [nil] },
-        { allowed_origins: ["*"] }, { allowed_origins: ["https://app.example.com/"] },
+        { allowed_origins: ["*"] }, { allowed_origins: [:null] }, { allowed_origins: ["https://app.example.com/"] },
         { allowed_origins: ["app.example.com"] }, { allowed_origins: ["https://App.example.com"] },
         { allowed_origins: ["https://a.example.com,https://b.example.com"] },
         { allowed_operations: ["query"] }, { allowed_operations: :query }, { allowed_operations: %i[queries] },
@@ -111,6 +111,12 @@ RSpec.describe GraphQL::Transport::Options do
     it "names on_connect when it returns something else than a Hash" do
       expect { run("{ ping }", on_connect: ->(*) { true }) }
         .to raise_error(GraphQL::Error, /on_connect must return a Hash.*, got TrueClass/)
+    end
+
+    it "answers a subscription to a schema that has none with graphql-ruby's error" do
+      schema = Class.new(GraphQL::Schema) { query TestApp::QueryType }
+      expect(run("subscription { greeted { greeting } }", schema: schema)["errors"].first["message"])
+        .to eq("Schema is not configured for subscriptions")
     end
 
     it "names the plugin that a schema with subscriptions lacks" do
