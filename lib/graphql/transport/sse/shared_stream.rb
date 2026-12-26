@@ -21,7 +21,6 @@ module GraphQL
         # Safari and Firefox report an open connection only once its first bytes arrive.
         def open
           @events << KEEPALIVE unless @events.closed?
-          @shutdown.add(self)
           super
         end
 

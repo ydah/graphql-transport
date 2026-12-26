@@ -37,7 +37,7 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
   def complete(id) = "event: complete\ndata: #{JSON.generate({ id: id })}\n\n"
   def updated(id, title) = next_event(id, { postUpdated: { post: { title: title } } })
 
-  after { @body&.close }
+  after { (@body || open).close }
 
   it "carries the events of every operation, also those from before the stream opened" do
     expect(operate("q", "{ viewer }").first).to eq(202)
@@ -84,14 +84,15 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     expect(operate("a", "{ viewer }").first).to eq(202)
   end
 
-  it "drops a stream that was not opened in time" do
+  it "drops a stream that was not opened in time, without another request" do
+    stub_const("#{described_class}::RESERVATION_TIMEOUT", 0.05)
+    options[:on_disconnect] = ->(context) { (@gone ||= []) << context }
     operate("s", subscription)
-    allow(Process).to receive(:clock_gettime).and_wrap_original do |now, *args|
-      now.call(*args) + 31
-    end
-    expect(request("PUT").first).to eq(201)
-    expect(topics).to eq(0)
+    @body = request("GET", "/graphql?token=#{request("PUT").last.first}").last
+    sleep 0.1
+    expect([topics, @gone]).to eq([0, [{ user: "alice" }]])
     expect(request("GET", "/graphql?token=#{token}").first).to eq(404)
+    expect(@body.closed?).to be(false)
   end
 
   it "limits the operations, and aborts the stream of a slow client" do

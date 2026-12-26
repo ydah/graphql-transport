@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "async"
 require "securerandom"
 
 module GraphQL
@@ -18,12 +19,12 @@ module GraphQL
           @shutdown = shutdown
           @reserved = {} # token => [SharedStream, when the reservation expires], oldest first
           @open = {} # token => SharedStream
+          @expiry = nil # the task that closes the streams nobody opened
         end
 
         def handles?(request) = request.put? || request.delete? || !token(request).nil?
 
         def call(request)
-          expire_reservations
           return reserve(request) if request.put?
 
           token = token(request)
@@ -56,6 +57,8 @@ module GraphQL
             @open.delete(token)
           end
           @reserved[token] = [stream, now + RESERVATION_TIMEOUT]
+          @shutdown.add(stream)
+          @expiry ||= expire_reservations
           text_response(201, token, "cache-control" => "no-store")
         end
 
@@ -107,10 +110,15 @@ module GraphQL
           [status, { "content-type" => "application/json; charset=utf-8" }, [JSON.generate(body)]]
         end
 
-        # Here rather than on a timer: without further requests there is nothing that could pile up.
+        # Not a child of the request's task, which ends before.
         def expire_reservations
-          while (stream, expires_at = @reserved.first&.last) && expires_at <= now
-            stream.close
+          Async::Task.run(Fiber.scheduler, transient: true, annotation: "graphql-transport reservations") do
+            while (stream, expires_at = @reserved.first&.last)
+              left = expires_at - now
+              left.positive? ? sleep(left) : stream.close
+            end
+          ensure
+            @expiry = nil
           end
         end
 

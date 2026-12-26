@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "async"
 require "rack"
 
 module GraphQL
@@ -54,6 +55,14 @@ module GraphQL
           refusal = refuse(request, methods: @methods) and return refusal
 
           verify_falcon!
+          # In a task of its own, because Rails' executor ends for the request's task only with the response. Until then
+          # it would keep the database connections and CurrentAttributes of on_connect and of the operation.
+          Async(finished: Async::Condition.new) { respond(request) }.wait
+        end
+
+        private
+
+        def respond(request)
           return @single_connection.call(request) if @single_connection&.handles?(request)
 
           refusal = refuse_accept(request) and return refusal
@@ -65,8 +74,6 @@ module GraphQL
             [200, HEADERS.dup, stream(request, payload, context)]
           end
         end
-
-        private
 
         # A page of another site cannot send this Accept without a CORS request, which carries an Origin.
         def refuse_accept(request)
