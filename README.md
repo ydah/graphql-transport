@@ -121,8 +121,6 @@ class AppSchema < GraphQL::Schema
 end
 ```
 
-`connected_to(shard: ..., role: ...)` does not reach these fibers either: the fields then silently read the default shard. If you use it, hand `ApplicationRecord.current_role` and `current_shard` on in the same way, and call `ApplicationRecord.connecting_to(role:, shard:)` in `set_fiber_variables`. The [README of graphql-nested_connections](https://github.com/ydah/graphql-nested_connections#usage) has an example.
-
 `on_connect` runs once, but a connection can stay open for days, and its operations and updates keep getting the same user object. Reload it from time to time if your `authorized?` methods depend on its columns:
 
 ```ruby
@@ -131,6 +129,45 @@ on_revalidate: ->(context) { context[:current_user].reload.active? },
 ```
 
 A user that was deleted makes `reload` raise, which closes the connection too.
+
+### Shards
+
+`connected_to(shard: ...)` in a middleware, such as Rails' shard selector, does not cover the operations of a WebSocket, nor any update, and an event's record is read from the default shard. A subscriber would get the record that has the same id there, without an error. If your app switches shards:
+
+1. Return the shard from `on_connect`, and switch to it for each operation and update. The dataloader has to hand it on to its fibers as well:
+
+   ```ruby
+   module ShardTrace
+     def execute_multiplex(multiplex:)
+       ApplicationRecord.connected_to(shard: multiplex.queries.first.context[:shard]) { super }
+     end
+   end
+
+   class AppDataloader < GraphQL::Dataloader::AsyncDataloader
+     def get_fiber_variables
+       super.merge(connection: { role: ApplicationRecord.current_role, shard: ApplicationRecord.current_shard })
+     end
+
+     def set_fiber_variables(variables)
+       ApplicationRecord.connecting_to(**variables[:connection]) # until this fiber ends
+       super(variables.except(:connection))
+     end
+   end
+   ```
+
+2. Trigger with the record's id in place of the record, and give the shard as the scope, so that the event reaches only the subscribers of that shard:
+
+   ```ruby
+   class Types::PostUpdated < GraphQL::Schema::Subscription
+     subscription_scope :shard # from the context
+     argument :id, ID
+     field :post, Types::PostType, hash_key: :post
+
+     def update(id:) = { post: Post.find(object) }
+   end
+
+   AppSchema.subscriptions.trigger(:post_updated, { id: post.id }, post.id, scope: ApplicationRecord.current_shard)
+   ```
 
 ### Authenticating with a Rails session cookie
 
@@ -281,7 +318,7 @@ Each result also loads its records again. `use GraphQL::Transport::Subscriptions
 | `GraphQL::Transport::Broker::Redis.new(url:, **redis_client_options)` | Several processes or hosts | At most once |
 | `GraphQL::Transport::Broker::PostgreSQL.new(url:, **pg_connect_options)` | Several processes or hosts, without Redis | At most once |
 
-Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record. A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so the server closes the open connections. `graphql-ws` and `graphql-sse` connect and subscribe again by themselves.
+Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record, from the default shard (see [Shards](#shards)). A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so the server closes the open connections. `graphql-ws` and `graphql-sse` connect and subscribe again by themselves.
 
 With Active Record 7.2 or later, a `trigger` inside a transaction sends its event after the commit, and not at all after a rollback. Before the commit, the subscribers would read the old record or none, since their queries run on other database connections. If the broker then cannot send the event, the error comes out of the `transaction` block, although the changes are saved. To report progress from a long transaction, call `trigger` from another thread. With older versions, call it in an `after_commit` callback.
 
