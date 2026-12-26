@@ -40,7 +40,8 @@ GRAPHQL_WS = GraphQL::Transport::WebSocket::App.new(
   schema: AppSchema,
   allowed_origins: ["https://app.example.com"],
   on_connect: ->(payload, request) {
-    user = User.find_by_api_token(payload&.dig("token"))
+    token = payload&.dig("token")
+    user = token && User.find_by_api_token(token) # without the check, nil finds a user that has no token
     user ? { current_user: user } : false # false closes the connection with 4403
   },
 )
@@ -86,7 +87,7 @@ Build the endpoints in `config/routes.rb`, without a constant. An initializer ca
 Rails.application.routes.draw do
   on_connect = lambda do |payload, request| # payload is nil for SSE and HTTP
     token = payload&.dig("token") || request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer ")
-    user = User.find_by_api_token(token)
+    user = token && User.find_by_api_token(token)
     user ? { current_user: user } : false
   end
   options = { schema: AppSchema, allowed_origins: ["https://app.example.com"], on_connect: on_connect }
@@ -196,7 +197,8 @@ GRAPHQL_SSE = GraphQL::Transport::SSE::App.new(
   schema: AppSchema,
   allowed_origins: ["https://app.example.com"],
   on_connect: ->(_payload, request) { # _payload is always nil
-    user = User.find_by_api_token(request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer "))
+    token = request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer ")
+    user = token && User.find_by_api_token(token)
     user ? { current_user: user } : false # false answers 403
   },
 )
@@ -228,7 +230,8 @@ GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
   schema: AppSchema,
   allowed_origins: ["https://app.example.com"],
   on_connect: ->(_payload, request) { # the same lambda as for SSE works
-    user = User.find_by_api_token(request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer "))
+    token = request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer ")
+    user = token && User.find_by_api_token(token)
     user ? { current_user: user } : false # false answers 403
   },
 )
@@ -326,9 +329,9 @@ Each result also loads its records again. `use GraphQL::Transport::Subscriptions
 
 Each process keeps its own connections' subscriptions in memory and subscribes to one broker channel per topic (`graphql-transport:event:<topic>`). `trigger` publishes the serialized object once; every process re-runs the queries of its own subscribers. ActiveRecord objects travel as GlobalIDs, so each process reloads the record, from the default shard (see [Shards](#shards)). A Rails app without Active Job has to `require "global_id/railtie"` in `config/application.rb` for that. `trigger` raises `GraphQL::Error` for an object that has neither a GlobalID nor a JSON form. When Rails reloads code in development, the schema starts over with no subscribers, so the server closes the open connections. `graphql-ws` and `graphql-sse` connect and subscribe again by themselves.
 
-With Active Record 7.2 or later, a `trigger` inside a transaction sends its event after the commit, and not at all after a rollback. Before the commit, the subscribers would read the old record or none, since their queries run on other database connections. If the broker then cannot send the event, the error comes out of the `transaction` block, although the changes are saved. To report progress from a long transaction, call `trigger` from another thread. With older versions, call it in an `after_commit` callback.
+With Active Record 7.2 or later, a `trigger` inside a transaction sends its event after the commit, and not at all after a rollback. Before the commit, the subscribers would read the old record or none, since their queries run on other database connections. If the broker then cannot send the event, `trigger` can no longer raise the error, and the changes are saved. The error is logged and reported to `Rails.error`. To report progress from a long transaction, call `trigger` from another thread. With older versions, call it in an `after_commit` callback.
 
-Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. It notices a connection that died without a sign, as when the server's host disappears, within 25 seconds. `trigger` raises the error of the client library (`RedisClient::Error` or `PG::Error`) when it cannot send the event, and does not send it again. If a client must not miss updates, have it re-query the current state when it reconnects, as [below](#clients-that-reconnect). Before `trigger` uses a connection that was idle for a second or more, it asks the server whether the connection still works.
+Delivery is at most once. Events published while a process's subscriber connection to Redis or PostgreSQL is down are lost; the broker reconnects with backoff (1 to 30 seconds) and subscribes to its channels again. It notices a connection that died without a sign, as when the server's host disappears, within 25 seconds. Outside a transaction, `trigger` raises the error of the client library (`RedisClient::Error` or `PG::Error`) when it cannot send the event, and does not send it again. If a client must not miss updates, have it re-query the current state when it reconnects, as [below](#clients-that-reconnect). Before `trigger` uses a connection that was idle for a second or more, it asks the server whether the connection still works.
 
 The PostgreSQL broker uses `LISTEN` and `NOTIFY` on two connections of its own per process, not on those of your application. An event, which is the topic and the serialized object, can take at most 7,999 bytes; a larger one raises `GraphQL::Transport::Broker::PostgreSQL::PayloadTooLarge` in `trigger`. ActiveRecord objects are small, since they travel as GlobalIDs. All topics share the channel `graphql_transport`, so every process receives every event. `LISTEN` does not work through PgBouncer's transaction pooling; connect to PostgreSQL directly.
 
@@ -367,7 +370,8 @@ const client = createClient({
 
 ```ruby
 on_connect: ->(payload, _request) {
-  user = User.find_by_api_token(payload&.dig("token")) or next false
+  token = payload&.dig("token") or next false
+  user = User.find_by_api_token(token) or next false
   user.connections.create!.then { |connection| { current_user: user, connection: connection } }
 },
 on_disconnect: ->(context) { context[:connection].destroy! },
@@ -421,7 +425,7 @@ end
 
 `context:` is what `on_connect` would return. `results` starts with the answer to the subscription itself if its `subscribe` method returns one, or with the errors that kept it from starting. `completed?` tells whether the server ended the subscription. Nest the calls to test several clients. An error raised while an update is built is logged, as on a server, and adds no result.
 
-The schema needs the in-memory broker in the test environment, for example with `broker: Rails.env.test? ? GraphQL::Transport::Broker::Memory.new : GraphQL::Transport::Broker::Redis.new(url: ENV.fetch("REDIS_URL"))`. Do not request the SSE endpoint in a Rails integration test: its response does not end, so the test does not either. Queries and mutations over `GraphQL::Transport::HTTP::App` work there.
+The schema needs the in-memory broker in the test environment, for example with `broker: Rails.env.test? ? GraphQL::Transport::Broker::Memory.new : GraphQL::Transport::Broker::Redis.new(url: ENV.fetch("REDIS_URL"))`. The SSE endpoint raises an error in a Rails integration test, because it needs Falcon. Queries and mutations over `GraphQL::Transport::HTTP::App` work there.
 
 ### Type checking
 

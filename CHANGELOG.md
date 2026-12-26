@@ -13,7 +13,7 @@
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - `on_disconnect:` is called with what `on_connect` returned when a WebSocket or SSE connection has ended, for example to show who is online
 - Connections close with 1001 when the server stops
-- Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected
+- Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected, and over SSE an operation did too
 - The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`. `disconnect` has the `reason` when the server cut the response off
 - When Rails reloads code in development, open connections close so that clients subscribe again to the new schema. They stayed open and received no more events
 - `use GraphQL::Transport::Subscriptions, concurrency: 10` builds the results of several subscribers of an event at the same time
@@ -26,6 +26,7 @@
 ### Changed
 
 - Mistakes in the configuration raise an `ArgumentError` when the application boots: an `on_connect:` or `on_revalidate:` that takes another number of arguments, `persisted_documents:` in a form in which no id is found, and a wrong or misspelled option of `use GraphQL::Transport::Subscriptions`. Clients got a 4500, or `PersistedQueryNotFound`, and a misspelled option had no effect
+- An event that the broker cannot send after the commit of a transaction no longer raises out of the `transaction` block. Active Record then skipped what else waited for the commit, such as jobs. The error is logged and reported to `Rails.error`
 - `GraphQL::Transport::SSE::App` raises an error in another server than Falcon, as `WebSocket::App` does. In Puma each open response kept a thread, so a few subscribers stopped the whole application
 - A file that the `map` of an upload names in several places can be read in each of them. All but the first read an empty file, and Active Storage failed
 - The errors for a batch without `max_batch_size:` and for a malformed upload say what is wrong instead of "Invalid GraphQL request"

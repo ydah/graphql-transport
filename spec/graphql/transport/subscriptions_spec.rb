@@ -217,6 +217,19 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect(socket.receive.dig("payload", "data", "postUpdated", "post", "title")).to eq("x")
   end
 
+  it "raises an error of the broker only as long as the transactions can be rolled back" do
+    commit = nil
+    record = Module.new { define_singleton_method(:after_all_transactions_commit) { |&block| commit = block } }
+    stub_const("ActiveRecord", record)
+    allow(TestApp::Schema.subscriptions.broker).to receive(:publish).and_raise("no server")
+    trigger("in-transaction", "x")
+    expect(Console).to receive(:error).with(anything, an_object_having_attributes(message: "no server"))
+    expect(ActiveSupport.error_reporter).to receive(:report).with(an_instance_of(RuntimeError), any_args)
+    commit.call
+    record.define_singleton_method(:after_all_transactions_commit) { |&block| block.call } # as without a transaction
+    expect { trigger("in-transaction", "x") }.to raise_error("no server")
+  end
+
   describe "in a Rails application" do
     around do |example|
       level = ActiveSupport::IsolatedExecutionState.isolation_level
@@ -262,6 +275,20 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
       expect(wrapped).to eq(4) # on_connect, the operation, reading the event's object, the update
     end
 
+    it "completes the callbacks and the operation of an SSE request before its response ends" do
+      executor = Class.new(ActiveSupport::Executor)
+      completed = 0
+      executor.to_complete { completed += 1 }
+      app = GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: [])
+      stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
+      env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"{ ping }"}',
+                                           "HTTP_ACCEPT" => "text/event-stream", "CONTENT_TYPE" => "application/json")
+      executor.wrap do # as Rails' middleware does for every request
+        app.call(env).last.close
+        expect(completed).to eq(2)
+      end
+    end
+
     it "does without one, as in a script that loads only a part of Rails" do
       stub_const("Rails", Struct.new(:application).new(nil))
       ActiveSupport::IsolatedExecutionState.isolation_level = :thread
@@ -269,7 +296,8 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
 
     it "refuses to mix up the clients of a thread" do
-      stub_const("Rails", Struct.new(:application).new(double))
+      executor = Class.new { def self.wrap = yield }
+      stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
       ActiveSupport::IsolatedExecutionState.isolation_level = :thread
       calls = 0
       app = GraphQL::Transport::HTTP::App.new(schema: TestApp::Schema, allowed_origins: [],

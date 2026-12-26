@@ -27,20 +27,22 @@ module GraphQL
       # Returns the context of the client's operations, or nil or false when the application refuses the client.
       def self.connect(config, payload, request)
         Executor.verify!
-        context = config.on_connect.call(payload, request)
+        context = Executor.wrap { config.on_connect.call(payload, request) }
         return context if !context || context.is_a?(Hash)
 
         raise GraphQL::Error, "on_connect must return a Hash, or false or nil to refuse a client, got #{context.class}"
       end
 
-      # Tells the application that a client is gone. context is nil if it did not accept the client. The server may stop
-      # the task meanwhile, because the client is gone or because it stops itself; that waits for the application.
+      # Tells the application that a client is gone. context is nil if it did not accept the client. This has a task of
+      # its own: the caller may have none, or may have to close other connections too. A server that stops waits for it.
       def self.disconnect(config, context)
         return unless config.on_disconnect && context
 
-        Async::Task.current.defer_stop { Executor.wrap { config.on_disconnect.call(context) } }
-      rescue StandardError => e
-        Console.error(self, e)
+        Async::Task.run(Fiber.scheduler, annotation: "graphql-transport on_disconnect") do |task|
+          task.defer_stop { Executor.wrap { config.on_disconnect.call(context) } }
+        rescue StandardError => e
+          Console.error(self, e)
+        end
       end
 
       # Returns the response Hash. Without "data" the operation did not run.

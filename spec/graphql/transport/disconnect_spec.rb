@@ -73,6 +73,21 @@ RSpec.describe "on_disconnect", :async do
       expect(gone).to eq([{ user: "alice" }])
     end
 
+    it "is called when a fiber without a task closes the response, as Rails does" do
+      body = app.call(env("POST", input: JSON.generate(query: "{ ping }"))).last
+      Fiber.new { body.close }.resume
+      expect(gone).to eq([{ user: "alice" }])
+    end
+
+    it "does not hold up who closes the response, or calls it for others" do
+      waits = ->(context) { sleep(0.05) && gone.push(context) }
+      bodies = Array.new(3) { app(on_disconnect: waits).call(env("POST", input: '{"query":"{ ping }"}')).last }
+      bodies.each(&:close)
+      expect(gone).to be_empty
+      sleep 0.08
+      expect(gone.size).to eq(3)
+    end
+
     it "may wait although the server stops the task that closes the response" do
       waits = ->(context) { sleep(0.05) && gone.push(context) }
       body = app(on_disconnect: waits).call(env("POST", input: JSON.generate(query: "{ ping }"))).last

@@ -85,10 +85,20 @@ module GraphQL
       private
 
       # The updates run on other database connections, which do not see what a transaction changed until it ends.
-      def after_commit(&)
+      def after_commit
         return yield unless defined?(::ActiveRecord) && ::ActiveRecord.respond_to?(:after_all_transactions_commit)
 
-        ::ActiveRecord.after_all_transactions_commit(&)
+        committed = false
+        ::ActiveRecord.after_all_transactions_commit do
+          yield
+        rescue StandardError => e
+          raise unless committed
+
+          # Raised here, it would keep Active Record from calling what else waits for the commit, such as jobs.
+          Console.error(self, e)
+          ActiveSupport.error_reporter.report(e, handled: true, severity: :error)
+        end
+        committed = true
       end
 
       def verify!(broker, concurrency, unknown)
