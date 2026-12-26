@@ -121,6 +121,8 @@ class AppSchema < GraphQL::Schema
 end
 ```
 
+`connected_to(shard: ..., role: ...)` does not reach these fibers either: the fields then silently read the default shard. If you use it, hand `ApplicationRecord.current_role` and `current_shard` on in the same way, and call `ApplicationRecord.connecting_to(role:, shard:)` in `set_fiber_variables`. The [README of graphql-nested_connections](https://github.com/ydah/graphql-nested_connections#usage) has an example.
+
 `on_connect` runs once, but a connection can stay open for days, and its operations and updates keep getting the same user object. Reload it from time to time if your `authorized?` methods depend on its columns:
 
 ```ruby
