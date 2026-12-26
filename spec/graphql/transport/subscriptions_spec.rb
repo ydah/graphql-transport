@@ -217,40 +217,63 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect(socket.receive.dig("payload", "data", "postUpdated", "post", "title")).to eq("x")
   end
 
-  it "lets the executor of a Rails application see the error of an update, and counts who missed it" do
-    seen = []
-    executor = Object.new
-    executor.define_singleton_method(:wrap) do |&block|
-      block.call
-    rescue StandardError => e
-      seen << e.message
-      raise
+  describe "in a Rails application" do
+    around do |example|
+      level = ActiveSupport::IsolatedExecutionState.isolation_level
+      ActiveSupport::IsolatedExecutionState.isolation_level = :fiber
+      example.run
+    ensure
+      ActiveSupport::IsolatedExecutionState.isolation_level = level
     end
-    stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
-    allow(Console).to receive(:error)
-    socket = acknowledged
-    subscribe_post(socket, "1", "fails", "post { title }")
-    settle(socket)
-    allow(TestApp::Schema.subscriptions).to receive(:execute_update).and_raise("no database")
-    events = []
-    callback = ->(*, payload) { events << payload }
-    ActiveSupport::Notifications.subscribed(callback, "deliver.graphql_transport") { trigger("fails", "x") }
-    expect(seen).to eq(["no database"])
-    expect(events).to eq([{ topic: ":postUpdated:id:fails", count: 0, failed: 1 }])
-    expect(Console).to have_received(:error).once
-  end
 
-  it "runs operations, updates and callbacks in the executor of a Rails application" do
-    wrapped = 0
-    executor = Object.new
-    executor.define_singleton_method(:wrap) { |&block| (wrapped += 1) && block.call }
-    stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
-    socket = acknowledged
-    subscribe_post(socket, "1", "in-executor", "post { title }")
-    settle(socket)
-    trigger("in-executor", "x")
-    socket.receive
-    expect(wrapped).to eq(4) # on_connect, the operation, reading the event's object, the update
+    it "lets the executor see the error of an update, and counts who missed it" do
+      seen = []
+      executor = Object.new
+      executor.define_singleton_method(:wrap) do |&block|
+        block.call
+      rescue StandardError => e
+        seen << e.message
+        raise
+      end
+      stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
+      allow(Console).to receive(:error)
+      socket = acknowledged
+      subscribe_post(socket, "1", "fails", "post { title }")
+      settle(socket)
+      allow(TestApp::Schema.subscriptions).to receive(:execute_update).and_raise("no database")
+      events = []
+      callback = ->(*, payload) { events << payload }
+      ActiveSupport::Notifications.subscribed(callback, "deliver.graphql_transport") { trigger("fails", "x") }
+      expect(seen).to eq(["no database"])
+      expect(events).to eq([{ topic: ":postUpdated:id:fails", count: 0, failed: 1 }])
+      expect(Console).to have_received(:error).once
+    end
+
+    it "runs operations, updates and callbacks in its executor" do
+      wrapped = 0
+      executor = Object.new
+      executor.define_singleton_method(:wrap) { |&block| (wrapped += 1) && block.call }
+      stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
+      socket = acknowledged
+      subscribe_post(socket, "1", "in-executor", "post { title }")
+      settle(socket)
+      trigger("in-executor", "x")
+      socket.receive
+      expect(wrapped).to eq(4) # on_connect, the operation, reading the event's object, the update
+    end
+
+    it "refuses to mix up the clients of a thread" do
+      stub_const("Rails", Struct.new(:application).new(double))
+      ActiveSupport::IsolatedExecutionState.isolation_level = :thread
+      calls = 0
+      app = GraphQL::Transport::HTTP::App.new(schema: TestApp::Schema, allowed_origins: [],
+                                              on_connect: ->(*) { (calls += 1) && false })
+      env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"{ __typename }"}',
+                                           "CONTENT_TYPE" => "application/json")
+      expect { app.call(env) }.to raise_error(GraphQL::Error, /isolation_level = :fiber/)
+      expect(calls).to eq(0)
+      expect(Thread.new { app.call(env).first }.value).to eq(403) # as in Puma, where a thread has one client
+    end
   end
 
   it "sends results while the other subscribers' are still being made, with events in order" do

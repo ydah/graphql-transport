@@ -26,6 +26,7 @@ module GraphQL
 
       # Returns the context of the client's operations, or nil or false when the application refuses the client.
       def self.connect(config, payload, request)
+        Executor.verify!
         context = config.on_connect.call(payload, request)
         return context if !context || context.is_a?(Hash)
 
