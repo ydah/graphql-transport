@@ -19,6 +19,7 @@
 - `use GraphQL::Transport::Subscriptions, shared_dataloader: true` loads a record once for all subscribers of an event, instead of once for each
 - `GraphQL::Transport::Testing.subscribe`, in `graphql/transport/testing`, tests a subscription without a server. It says so when the schema lacks the plugin or the in-memory broker
 - The `operation` and `batch` events have the number of `errors`
+- RBS signatures of the public API, with which Steep finds a misspelled option or a wrong value
 - `GraphQL::Transport.stats` returns the number of connections, operations and topics, and the longest outbox
 
 ### Changed

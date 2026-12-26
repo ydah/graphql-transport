@@ -417,6 +417,10 @@ end
 
 The schema needs the in-memory broker in the test environment, for example with `broker: Rails.env.test? ? GraphQL::Transport::Broker::Memory.new : GraphQL::Transport::Broker::Redis.new(url: ENV.fetch("REDIS_URL"))`. Do not request the SSE endpoint in a Rails integration test: its response does not end, so the test does not either. Queries and mutations over `GraphQL::Transport::HTTP::App` work there.
 
+### Type checking
+
+The gem ships RBS signatures of its public API. In a Steepfile, `library "graphql-transport"` loads them. Classes of graphql-ruby are untyped in them.
+
 ## Supported versions
 
 | Dependency | Versions |

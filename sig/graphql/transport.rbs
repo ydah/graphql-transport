@@ -1,6 +1,153 @@
+# The public API. Classes of other gems, such as GraphQL::Schema and Rack::Request, are untyped, because these gems ship
+# no signatures.
 module GraphQL
   module Transport
     VERSION: String
-    # See the writing guide of rbs: https://github.com/ruby/rbs#guides
+
+    type context = Hash[untyped, untyped]
+    type operation_type = :query | :mutation | :subscription
+    type origins = Array[String] | :any
+    # Gets what the client sent with connection_init, nil without a WebSocket, and the Rack::Request.
+    type on_connect = ^(untyped payload, untyped request) -> (context | false | nil)
+    type on_disconnect = ^(untyped context) -> void
+    type on_revalidate = ^(untyped context) -> boolish
+    type persisted_documents = Hash[String, String] | ^(String id) -> String?
+    type register_document = ^(String id, String document) -> void
+    type response = [Integer, Hash[String, String], untyped]
+
+    def self.stats: () -> { connections: Integer, operations: Integer, topics: Integer, max_outbox_size: Integer }
+
+    module WebSocket
+      class App
+        def initialize: (
+          schema: untyped,
+          allowed_origins: origins,
+          ?on_connect: on_connect,
+          ?on_disconnect: on_disconnect?,
+          ?connection_init_timeout: Numeric,
+          ?keepalive: Numeric,
+          ?pong_timeout: Numeric,
+          ?max_operations_per_connection: Integer,
+          ?max_message_bytes: Integer,
+          ?max_outbox: Integer,
+          ?allowed_operations: Array[operation_type],
+          ?revalidate_every: Numeric?,
+          ?on_revalidate: on_revalidate?,
+          ?persisted_documents: persisted_documents?,
+          ?persisted_documents_only: bool,
+          ?validate_persisted_once: bool,
+          ?register_document: register_document?
+        ) -> void
+
+        def call: (Hash[String, untyped] env) -> response
+      end
+    end
+
+    module SSE
+      class App
+        def initialize: (
+          schema: untyped,
+          allowed_origins: origins,
+          ?on_connect: on_connect,
+          ?on_disconnect: on_disconnect?,
+          ?keepalive: Numeric,
+          ?max_message_bytes: Integer,
+          ?max_outbox: Integer,
+          ?allowed_operations: Array[operation_type],
+          ?single_connection: bool,
+          ?max_operations_per_connection: Integer,
+          ?revalidate_every: Numeric?,
+          ?on_revalidate: on_revalidate?,
+          ?persisted_documents: persisted_documents?,
+          ?persisted_documents_only: bool,
+          ?validate_persisted_once: bool,
+          ?register_document: register_document?
+        ) -> void
+
+        def call: (Hash[String, untyped] env) -> response
+      end
+    end
+
+    module HTTP
+      class App
+        def initialize: (
+          schema: untyped,
+          allowed_origins: origins,
+          ?on_connect: on_connect,
+          ?max_message_bytes: Integer,
+          ?max_upload_bytes: Integer?,
+          ?max_batch_size: Integer?,
+          ?allowed_operations: Array[:query | :mutation],
+          ?persisted_documents: persisted_documents?,
+          ?persisted_documents_only: bool,
+          ?validate_persisted_once: bool,
+          ?register_document: register_document?
+        ) -> void
+
+        def call: (Hash[String, untyped] env) -> response
+      end
+
+      # What a resolver gets for an argument of the type UploadType.
+      class Upload
+        attr_reader io: untyped
+        attr_reader filename: String
+        attr_reader content_type: String?
+
+        def to_h: () -> { io: untyped, filename: String, content_type: String? }
+      end
+
+      class UploadType
+      end
+    end
+
+    # A plugin: `use GraphQL::Transport::Subscriptions, broker: ...`
+    class Subscriptions
+      attr_reader broker: Broker::Base
+
+      # The other options are those of GraphQL::Subscriptions.
+      def initialize: (
+        ?broker: Broker::Base,
+        ?concurrency: Integer,
+        ?shared_dataloader: bool,
+        **untyped
+      ) -> void
+    end
+
+    module Broker
+      class Base
+        def publish: (String channel, String payload) -> void
+        def subscribe: (String channel) { (String payload) -> void } -> void
+        def unsubscribe: (String channel) -> void
+        def close: () -> void
+      end
+
+      class Memory < Base
+      end
+
+      # The other options are those of RedisClient.config.
+      class Redis < Base
+        def initialize: (?url: String?, **untyped) -> void
+      end
+
+      # The other options are those of PG.connect.
+      class PostgreSQL < Base
+        class PayloadTooLarge < StandardError
+        end
+
+        def initialize: (?url: String?, **untyped) -> void
+      end
+    end
+
+    # In graphql/transport/testing.
+    module Testing
+      class Subscription
+        attr_reader results: Array[Hash[String, untyped]]
+        def completed?: () -> bool
+      end
+
+      def self.subscribe: [T] (
+        untyped schema, String query, ?variables: Hash[untyped, untyped], ?operation_name: String?, ?context: context
+      ) { (Subscription client) -> T } -> T
+    end
   end
 end
