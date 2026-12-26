@@ -96,6 +96,7 @@ RSpec.describe "on_disconnect", :async do
         task.yield # so that the variable is set
         app.call(env("POST", input: '{"query":"{ ping }"}'))
       end
+      request.wait
       sleep 0.01
       expect([request.stopped?, gone]).to eq([true, [{ user: "alice" }]])
     end

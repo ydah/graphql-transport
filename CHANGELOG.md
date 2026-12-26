@@ -48,6 +48,7 @@
 
 ### Fixed
 
+- In development with Rails 8.2, a change of the code no longer blocks every request for as long as a client has a subscription open. Rails now waits for all requests in progress before it reloads, and a subscription is one of them, so the connections close before that
 - An unexpected error while the Redis or PostgreSQL broker connected, such as one of a `password:` proc, ended the listener, and the process received no events
 - An error that a subscriber of the `broker.graphql_transport` event raised ended the listener, and the process received no more events
 - When two schemas shared a broker, only the one that subscribed to a topic last got its events. The channels now have the name of the schema: `graphql-transport:event:<schema>:<topic>`

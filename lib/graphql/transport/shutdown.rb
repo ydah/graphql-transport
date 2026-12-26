@@ -13,12 +13,13 @@ module GraphQL
         @sessions = {}.compare_by_identity
         @idle = nil # closed to end the watcher, which would keep the reactor running
         application = ::Rails.application if defined?(::Rails.application)
-        application&.reloader&.before_class_unload(&method(:shut_down_sessions))
+        @reloader = application&.reloader
       end
 
       def add(session)
         return unless Async::Task.current?
 
+        shut_down_before_reload if @reloader
         @sessions[session] = true
         start_watcher unless @idle
       end
@@ -31,6 +32,13 @@ module GraphQL
       end
 
       private
+
+      # Rails 8.2 waits for the requests in progress, those of the sessions included, before it unloads the code. Rails
+      # puts the hook that waits first when it boots, so this one is added later, with the first session.
+      def shut_down_before_reload
+        @reloader.to_run(prepend: true, &method(:shut_down_sessions))
+        @reloader = nil
+      end
 
       # Sets @idle first, because starting a task may switch to another session's fiber.
       def start_watcher

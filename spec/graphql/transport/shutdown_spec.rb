@@ -40,13 +40,16 @@ RSpec.describe GraphQL::Transport::Shutdown do
     reloader = Class.new(ActiveSupport::Reloader)
     stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))
     Sync do
-      session("closed", until_told: false).wait
-      shutdown.add(open = double(shut_down: nil))
+      open = double
       allow(open).to receive(:shut_down) { told << "open" }
-      reloader.new.class_unload!
+      order = told
+      reloader.to_run(prepend: true) { order << "waiting for all requests" }
+      shutdown.add(open)
+      reloader.reload!
+    ensure
       shutdown.delete(open)
     end
-    expect(told).to eq(["open"])
+    expect(told).to eq(["open", "waiting for all requests"])
   end
 
   it "does not keep the reactor running once every session has ended" do
