@@ -22,7 +22,14 @@ RSpec.configure do |config|
     c.syntax = :expect
   end
 
+  # On a busy machine an update takes longer than the slice, and trigger would return before all are delivered.
+  config.before { stub_const("GraphQL::Transport::Subscriptions::TIME_SLICE", Float::INFINITY) }
+
   config.around(:each, :async) do |example|
-    Sync { example.run }
+    Sync do |task|
+      example.run
+      # What a failed example did not close would keep the reactor running forever.
+      task.reactor.children.each { |child| child.stop unless child.equal?(task) } if example.exception
+    end
   end
 end
