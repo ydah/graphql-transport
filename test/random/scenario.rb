@@ -14,6 +14,7 @@ class Scenario
 
     def subscribe(channel, &) = super.tap { pause }
     def unsubscribe(channel) = super.tap { pause }
+    def reconnect = @on_reconnect.each(&:call)
 
     private
 
@@ -64,6 +65,7 @@ class Scenario
         40.times do
           step
           disconnect_user
+          @task.async { @broker.reconnect } if chance(0.03)
           pause(0.002) if chance(0.6)
         end
         finish
@@ -87,7 +89,7 @@ class Scenario
       mutation TestApp::MutationType
       subscription SubscriptionType
       use loader if loader
-      use GraphQL::Transport::Subscriptions, broadcast: broadcast, broker: broker
+      use GraphQL::Transport::Subscriptions, broadcast: broadcast, broker: broker, reconnect_clients: true
     end
   end
 
