@@ -273,6 +273,16 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(seen).to eq([{ user: "alice" }] * 3)
     end
 
+    it "may reload the user, which the updates of open subscriptions then see" do
+      on_revalidate = ->(context) { context[:user].replace("renamed") }
+      socket = acknowledged(user: +"alice", revalidate_every: 0.05, on_revalidate: on_revalidate)
+      subscribe_post(socket, "1", "9-reload")
+      settle(socket)
+      sleep 0.1
+      trigger("9-reload", "x")
+      expect(socket.receive.dig("payload", "data", "postUpdated", "post", "viewer")).to eq("renamed")
+    end
+
     it "does not start another check while one is still running, and keeps answering meanwhile" do
       calls = 0
       on_revalidate = lambda do |_context|
