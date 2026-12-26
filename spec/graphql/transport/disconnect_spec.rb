@@ -63,13 +63,6 @@ RSpec.describe "on_disconnect", :async do
       expect(gone).to eq([{ user: "alice" }])
     end
 
-    it "is called without a server too, as in a test with rack-test" do
-      Thread.new do
-        app.call(env("POST", input: JSON.generate(query: "{ ping }"))).last.close
-      end.join
-      expect(gone).to eq([{ user: "alice" }])
-    end
-
     it "is called once for a shared stream, and not for its operations" do
       single = app(single_connection: true)
       path = "/?token=#{single.call(env("PUT")).last.first}"

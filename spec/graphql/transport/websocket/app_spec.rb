@@ -23,7 +23,8 @@ RSpec.describe GraphQL::Transport::WebSocket::App do
     response = call(origin: "https://evil.example")
     response[1]["x-added-by-middleware"] = "1"
     response[0] = 418
-    expect(call(origin: "https://evil.example")).to eq([403, { "content-type" => "text/plain" }, ["Forbidden"]])
+    expect(call(origin: "https://evil.example"))
+      .to eq([403, { "content-type" => "text/plain" }, ["This Origin is not in allowed_origins"]])
   end
 
   it "names the server it needs when another one runs it" do

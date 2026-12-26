@@ -61,7 +61,7 @@ On the client, use `graphql-ws` (`createClient({ url: "wss://app.example.com/gra
 | Option | Default | Meaning |
 |---|---|---|
 | `schema:` | required | The GraphQL schema |
-| `allowed_origins:` | required | Array of allowed `Origin` values, such as `https://app.example.com` without a trailing slash, or `:any`. A mismatching upgrade request gets HTTP 403. Requests without `Origin` (non-browser clients) are accepted |
+| `allowed_origins:` | required | Array of allowed `Origin` values, such as `https://app.example.com` without a trailing slash, or `:any`. A mismatching upgrade request gets HTTP 403 and the text "This Origin is not in allowed_origins". Add `http://localhost:3000` or the like for development. Requests without `Origin` (non-browser clients) are accepted |
 | `on_connect:` | `->(_payload, _request) { {} }` | Called with the `connection_init` payload and the upgrade request (`Rack::Request`). Return a Hash to use as the base context of every operation on the connection, or `false`/`nil` to close with 4403 |
 | `on_disconnect:` | `nil` | Called once with the Hash that `on_connect` returned, when the connection has ended; see [Knowing who is connected](#knowing-who-is-connected) |
 | `connection_init_timeout:` | `3` | Seconds to wait for `connection_init` before closing with 4408 |
@@ -84,13 +84,19 @@ Build the endpoints in `config/routes.rb`, without a constant. An initializer ca
 
 ```ruby
 Rails.application.routes.draw do
-  options = { schema: AppSchema, allowed_origins: ["https://app.example.com"], on_connect: ->(payload, request) { ... } }
+  on_connect = lambda do |payload, request| # payload is nil for SSE and HTTP
+    token = payload&.dig("token") || request.get_header("HTTP_AUTHORIZATION")&.delete_prefix("Bearer ")
+    user = User.find_by_api_token(token)
+    user ? { current_user: user } : false
+  end
+  options = { schema: AppSchema, allowed_origins: ["https://app.example.com"], on_connect: on_connect }
   mount GraphQL::Transport::WebSocket::App.new(**options), at: "/graphql/ws"
+  mount GraphQL::Transport::SSE::App.new(**options), at: "/graphql/stream"
   mount GraphQL::Transport::HTTP::App.new(**options), at: "/graphql/http"
 end
 ```
 
-- In development, start the app with `bin/rails server -u falcon`. Without `-u`, Rails prefers Puma if it is in the Gemfile, and a WebSocket request raises an error that says so.
+- In development, start the app with `bin/rails server -u falcon`. Without `-u`, Rails prefers Puma if it is in the Gemfile, and a request for a WebSocket or SSE raises an error that says so.
 - The app needs `config.active_support.isolation_level = :fiber`. Falcon runs every request of a process in one thread, and with `:thread` one client would run with the `CurrentAttributes` and the database connection of another. Falcon sets this itself unless your Gemfile has `require: false` for it. An app that runs in Falcon without it gets an error at the first request.
 - Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader, with graphql 2.6.5 or later. In older versions an operation stops forever in Falcon when a source waits for the database. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
 - Operations, updates and the callbacks run in the application's executor. Database connections that they lease go back to the pool when they end, and not when the client disconnects. Fields that a dataloader resolves run in fibers of their own, so call `with_connection` there instead of `lease_connection`.
@@ -281,7 +287,7 @@ register_document: ->(id, document) { Rails.cache.write("graphql/#{id}", documen
 
 It is called with a document that comes with its SHA-256, and not if the two do not match. Clients choose what goes in, so use a cache with a size limit that all server processes share. It cannot be combined with the next two options, which rely on documents of your own.
 
-With `persisted_documents_only: true` nothing else runs, so nobody can send a query that your own clients do not use. A client that sends a whole document may continue to do so if the SHA-256 of its text is a known id. [graphql_rbs](https://github.com/ydah/graphql_rbs) writes such a file with `persisted_documents` in its config.
+With `persisted_documents_only: true` nothing else runs, so nobody can send a query that your own clients do not use. That includes introspection: write the schema to a file with `AppSchema.to_definition` for tools that need it. A client that sends a whole document may continue to do so if the SHA-256 of its text is a known id. [graphql_rbs](https://github.com/ydah/graphql_rbs) writes such a file with `persisted_documents` in its config.
 
 `validate_persisted_once: true` validates each of these documents at its first use in a process, and not again. In our measurement a query of 2 KB then took 0.8 ms of CPU time instead of 1.9, and one of 100 bytes 0.21 ms instead of 0.27, both with fields that load nothing. Variables, `max_depth` and `max_complexity` are still checked each time. That first validation has an empty context, so a document with a field that `visible?` hides from it is validated each time as before. Do not use the option if `visible?` hides from some clients what it shows with an empty context: a query for such a field would raise an error, and a hidden argument would be ignored.
 
@@ -439,7 +445,7 @@ With `GraphQL::Execution::Next`, fields that return Hashes need `hash_key:`, and
 
 ## Limitations
 
-- WebSockets and SSE need Falcon. Puma is not supported for them.
+- WebSockets and SSE need Falcon. With another server, such as Puma, their requests raise an error.
 - The single connection mode of GraphQL over Server-Sent Events needs every request of a client to reach the same process.
 - Delivery across processes is at most once (see Brokers).
 - `@defer` and `@stream` are not supported.

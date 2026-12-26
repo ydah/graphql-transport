@@ -155,6 +155,13 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
     expect { app(revalidate_every: 60) }.to raise_error(ArgumentError, /on_revalidate/)
   end
 
+  it "names the server it needs when another one runs it, whose threads would soon all be taken" do
+    [{}, { single_connection: true }].each do |options|
+      request = Thread.new { expect { post({ query: "{ ping }" }, **options) }.to raise_error(GraphQL::Error, /Falcon/) }
+      request.join
+    end
+  end
+
   describe "refusals" do
     it "answers 403 to an Origin outside allowed_origins and when on_connect returns false" do
       expect(post({ query: "{ ping }" }, { "HTTP_ORIGIN" => "https://evil.example" }).first).to eq(403)

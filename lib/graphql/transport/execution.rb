@@ -38,9 +38,7 @@ module GraphQL
       def self.disconnect(config, context)
         return unless config.on_disconnect && context
 
-        call = -> { Executor.wrap { config.on_disconnect.call(context) } }
-        task = Async::Task.current?
-        task ? task.defer_stop(&call) : call.call
+        Async::Task.current.defer_stop { Executor.wrap { config.on_disconnect.call(context) } }
       rescue StandardError => e
         Console.error(self, e)
       end

@@ -11,7 +11,18 @@ module GraphQL
       INVALID_QUERY = [Rack::QueryParser::InvalidParameterError, Rack::QueryParser::ParameterTypeError,
                        Rack::QueryParser::ParamsTooDeepError].freeze
 
+      # What a browser shows a developer whose own origin is missing. The refusal of on_connect only says "Forbidden".
+      ORIGIN_REFUSED = "This Origin is not in allowed_origins"
+
       private
+
+      # Another server would give every connection a thread for as long as it is open, and soon have none left.
+      def verify_falcon!
+        return if Async::Task.current?
+
+        raise GraphQL::Error, "#{self.class} needs Falcon, and another server runs this application. " \
+                              "In Rails, start it with: bin/rails server -u falcon"
+      end
 
       # Middleware such as Rails' may modify the response, so it must not be shared.
       def text_response(status, body, headers = {}) = [status, { "content-type" => "text/plain", **headers }, [body]]
@@ -27,7 +38,7 @@ module GraphQL
       # A page of another site cannot send this Content-Type without a CORS request, which carries an Origin.
       def refuse(request, methods: %w[GET POST], types: %w[application/json])
         if !origin_allowed?(request.get_header("HTTP_ORIGIN"))
-          text_response(403, "Forbidden")
+          text_response(403, ORIGIN_REFUSED)
         elsif !methods.include?(request.request_method)
           text_response(405, "Method not allowed", "allow" => methods.join(", "))
         elsif request.post? && !types.include?(request.media_type)

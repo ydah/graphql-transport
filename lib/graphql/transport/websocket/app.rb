@@ -30,23 +30,19 @@ module GraphQL
       class App
         include Endpoint
 
-        NEEDS_FALCON = "GraphQL::Transport::WebSocket::App needs Falcon, and another server runs this application. " \
-                       "In Rails, start it with: bin/rails server -u falcon"
-
         def initialize(**)
           @config = Config.new(**)
           @shutdown = Shutdown.new
         end
 
         def call(env)
-          return text_response(403, "Forbidden") unless origin_allowed?(env["HTTP_ORIGIN"])
+          return text_response(403, ORIGIN_REFUSED) unless origin_allowed?(env["HTTP_ORIGIN"])
 
           unless Async::WebSocket::Adapters::Rack.websocket?(env)
             return text_response(426, "WebSocket upgrade required")
           end
 
-          raise GraphQL::Error, NEEDS_FALCON unless Async::Task.current?
-
+          verify_falcon!
           upgrade(env)
         end
 

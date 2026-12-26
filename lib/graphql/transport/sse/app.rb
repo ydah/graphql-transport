@@ -52,6 +52,8 @@ module GraphQL
         def call(env)
           request = Rack::Request.new(env)
           refusal = refuse(request, methods: @methods) and return refusal
+
+          verify_falcon!
           return @single_connection.call(request) if @single_connection&.handles?(request)
 
           refusal = refuse_accept(request) and return refusal
