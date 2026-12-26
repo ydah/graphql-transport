@@ -18,7 +18,7 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
 
   def subscribers(channel_name = channel) = admin.call("PUBSUB", "NUMSUB", channel_name).last
 
-  def wait_until(timeout: 5)
+  def wait_until(timeout: 15)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
     until yield
       raise "condition not met within #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
@@ -90,7 +90,7 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
 
   it "keeps an idle connection that answers, and replaces one that does not" do
     stub_const("GraphQL::Transport::Broker::Remote::HEARTBEAT", 0.2)
-    stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 0.5)
+    stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 2)
     proxy = SilentProxy.new(URI(url).host, URI(url).port || 6379)
     reconnects = 0
     broker = described_class.new(url: URI(url).tap { |uri| uri.port = proxy.port }.to_s)

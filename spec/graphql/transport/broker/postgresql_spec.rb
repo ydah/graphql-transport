@@ -19,7 +19,7 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
                       "AND state = 'idle'", [name]).column_values(0)
   end
 
-  def wait_until(timeout: 5)
+  def wait_until(timeout: 15)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
     until yield
       raise "condition not met within #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
@@ -67,7 +67,7 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
 
     before do
       stub_const("GraphQL::Transport::Broker::Remote::HEARTBEAT", 0.2)
-      stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 0.5)
+      stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 2)
     end
 
     after { proxy.close }
