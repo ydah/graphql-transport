@@ -12,6 +12,7 @@
 - `validate_persisted_once: true` validates a persisted document once per process instead of at every request. A query of 2 KB takes less than half the CPU time
 - `revalidate_every:` and `on_revalidate:`, which close a connection or an SSE response whose access was revoked
 - `on_disconnect:` is called with what `on_connect` returned when a WebSocket or SSE connection has ended, for example to show who is online
+- `connection_key:` and `AppSchema.subscriptions.disconnect(key)` close the connections of a user in every process at once, for example when the user is suspended
 - Connections close with 1001 when the server stops
 - Operations, updates, `on_connect` and `on_revalidate` run in the executor of a Rails application. An `on_connect` that leased a database connection kept it until the client disconnected, and over SSE an operation did too
 - The SSE endpoint publishes `connect` and `disconnect` events, and both events have the `transport`. `disconnect` has the `reason` when the server cut the response off

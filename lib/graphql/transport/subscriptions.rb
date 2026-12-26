@@ -26,7 +26,7 @@ module GraphQL
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
                "Active Job, require \"global_id/railtie\" in config/application.rb"
 
-      attr_reader :broker
+      attr_reader :broker, :connections
 
       # concurrency is how many subscribers' results of one event run at the same time. With shared_dataloader, a result
       # finds in the dataloader what those before it loaded for the same event.
@@ -34,6 +34,7 @@ module GraphQL
         verify!(broker, concurrency, rest.keys - INHERITED_OPTIONS)
         super(**rest)
         @broker = broker
+        @connections = Connections.new(broker)
         @concurrency = concurrency
         @shared_dataloader = shared_dataloader
         @queries = {} # subscription id => GraphQL::Query
@@ -60,6 +61,13 @@ module GraphQL
         raise GraphQL::Error, "cannot send #{opaque.class} to subscribers: #{OPAQUE}" if opaque
 
         after_commit { @broker.publish(CHANNEL_PREFIX + event.topic, payload) }
+      end
+
+      # Closes the connections, of every process, to which connection_key gave this key.
+      def disconnect(key)
+        raise ArgumentError, "the key of a connection cannot be nil" if key.nil?
+
+        after_commit { @connections.disconnect(key) } # or on_connect could still find what the transaction revokes
       end
 
       def deliver(subscription_id, result) = deliver_json(subscription_id, JSON.generate(result.to_h))

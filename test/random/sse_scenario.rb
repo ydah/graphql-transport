@@ -70,6 +70,8 @@ class SSEScenario < Scenario
       @tokens << token
       pause(0.004)
       status, body = request("GET", "?token=#{token}")
+      next if status == 404 # disconnect_user ended it
+
       status == 200 ? read(body) : @problems << "status #{status} for a stream"
     end
   end

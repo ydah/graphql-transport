@@ -63,6 +63,7 @@ class Scenario
         start
         40.times do
           step
+          disconnect_user
           pause(0.002) if chance(0.6)
         end
         finish
@@ -93,10 +94,15 @@ class Scenario
   def options
     { schema: @schema, allowed_origins: :any, max_outbox: pick([4, 1000]), max_operations_per_connection: 4,
       revalidate_every: (0.01 if chance(0.3)), on_revalidate: ->(_) { !chance(0.03) },
+      connection_key: ->(context) { context[:user] },
       on_connect: lambda { |*|
         pause(0.002)
-        { user: "u" }
+        { user: @random.rand(3) }
       } }
+  end
+
+  def disconnect_user
+    @task.async { @schema.subscriptions.disconnect(@random.rand(3)) } if chance(0.1)
   end
 
   def trigger
@@ -126,6 +132,9 @@ class Scenario
     eventually("a topic is left") { subscriptions.topic_count.zero? }
     eventually("a channel is left") { @broker.handlers.empty? }
     eventually("a subscription is left") { subscriptions.instance_variable_get(:@queries).empty? }
+    eventually("a key is left") do
+      %i[@sessions @keys].all? { |table| subscriptions.connections.instance_variable_get(table).empty? }
+    end
     eventually("a connection is left in the stats") { GraphQL::Transport.stats[:connections].zero? }
     eventually("connect and disconnect differ") do
       @events["connect.graphql_transport"] == @events["disconnect.graphql_transport"]

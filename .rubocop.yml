@@ -24,7 +24,7 @@ Metrics/AbcSize:
   Max: 25
 
 Metrics/ClassLength:
-  Max: 210
+  Max: 215
 
 Style/Documentation:
   Enabled: false

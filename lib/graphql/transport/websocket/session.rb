@@ -37,6 +37,7 @@ module GraphQL
         end
 
         def shut_down = close(1001, "Going away")
+        def revoke = close(4403, "Forbidden")
         def operation_count = @operations.size
         def outbox_size = @outbox.size
 
@@ -68,6 +69,7 @@ module GraphQL
 
         def clean_up
           code = @close_code
+          Connections.forget(@config, self)
           release_operations
           close(1000, "Normal Closure")
           wait_for_writer
@@ -93,7 +95,7 @@ module GraphQL
           return if @revalidation&.running?
 
           @revalidation = @barrier.async do
-            close(4403, "Forbidden") unless Executor.wrap { @config.on_revalidate.call(@context) }
+            revoke unless Executor.wrap { @config.on_revalidate.call(@context) }
           rescue StandardError => e
             fail_with(e)
           end
@@ -141,8 +143,9 @@ module GraphQL
               event[:accepted] = result ? true : false
             end
           end
+          Connections.register(@config, self, @context) if @context
           return if @state == :closed
-          return close(4403, "Forbidden") unless @context
+          return revoke unless @context
 
           @state = :acknowledged
           start_timers

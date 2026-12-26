@@ -59,6 +59,7 @@ module GraphQL
           @reserved[token] = [stream, now + RESERVATION_TIMEOUT]
           @shutdown.add(stream)
           @expiry ||= expire_reservations
+          stream.register(context)
           text_response(201, token, "cache-control" => "no-store")
         end
 

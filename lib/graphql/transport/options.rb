@@ -37,6 +37,7 @@ module GraphQL
         on_connect: ["callable with the payload and the request", CALLABLE_WITH[2]],
         on_revalidate: ["callable with the context", ->(value) { value.nil? || CALLABLE_WITH[1, value] }],
         on_disconnect: ["callable with the context", ->(value) { value.nil? || CALLABLE_WITH[1, value] }],
+        connection_key: ["callable with the context", ->(value) { value.nil? || CALLABLE_WITH[1, value] }],
         connection_init_timeout: ["a number", NUMBER],
         keepalive: ["a number", NUMBER],
         pong_timeout: ["a number", NUMBER],
@@ -62,6 +63,9 @@ module GraphQL
           raise ArgumentError, "#{name} must be #{expected}, got #{value.inspect[0, 200]}" if rule && !rule.call(value)
         end
         verify_combinations!(options)
+        return if !options[:connection_key] || options[:schema].subscriptions.is_a?(Subscriptions)
+
+        raise ArgumentError, "connection_key needs `use GraphQL::Transport::Subscriptions` in the schema"
       end
 
       def self.verify_combinations!(options)

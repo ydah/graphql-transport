@@ -14,14 +14,14 @@ module GraphQL
         :schema, :allowed_origins, :on_connect, :keepalive, :max_message_bytes, :max_outbox, :allowed_operations,
         :single_connection, :max_operations_per_connection, :revalidate_every, :on_revalidate,
         :persisted_documents, :persisted_documents_only, :validate_persisted_once, :register_document,
-        :on_disconnect
+        :on_disconnect, :connection_key
       ) do
         def initialize(
           schema:, allowed_origins:, on_connect: ->(_payload, _request) { {} }, keepalive: 25,
           max_message_bytes: 64 * 1024, max_outbox: 1000, allowed_operations: Execution::OPERATION_TYPES,
           single_connection: false, max_operations_per_connection: 100, revalidate_every: nil, on_revalidate: nil,
           persisted_documents: nil, persisted_documents_only: false, validate_persisted_once: false,
-          register_document: nil, on_disconnect: nil
+          register_document: nil, on_disconnect: nil, connection_key: nil
         )
           super
           Options.verify!(to_h)
@@ -98,6 +98,7 @@ module GraphQL
 
         def stream(request, payload, context)
           stream = Stream.new(@config, @shutdown, context).open
+          stream.register(context)
           stream.run(payload, allowed: allowed_operations(request))
           ready = stream
         ensure

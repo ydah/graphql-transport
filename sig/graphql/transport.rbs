@@ -10,6 +10,7 @@ module GraphQL
     # Gets what the client sent with connection_init, nil without a WebSocket, and the Rack::Request.
     type on_connect = ^(untyped payload, untyped request) -> (context | false | nil)
     type on_disconnect = ^(untyped context) -> void
+    type connection_key = ^(untyped context) -> untyped
     type on_revalidate = ^(untyped context) -> boolish
     type persisted_documents = Hash[String, String] | ^(String id) -> String?
     type register_document = ^(String id, String document) -> void
@@ -24,6 +25,7 @@ module GraphQL
           allowed_origins: origins,
           ?on_connect: on_connect,
           ?on_disconnect: on_disconnect?,
+          ?connection_key: connection_key?,
           ?connection_init_timeout: Numeric,
           ?keepalive: Numeric,
           ?pong_timeout: Numeric,
@@ -50,6 +52,7 @@ module GraphQL
           allowed_origins: origins,
           ?on_connect: on_connect,
           ?on_disconnect: on_disconnect?,
+          ?connection_key: connection_key?,
           ?keepalive: Numeric,
           ?max_message_bytes: Integer,
           ?max_outbox: Integer,
@@ -111,6 +114,9 @@ module GraphQL
         ?shared_dataloader: bool,
         **untyped
       ) -> void
+
+      # Closes the connections, of every process, to which connection_key gave this key.
+      def disconnect: (untyped key) -> void
     end
 
     module Broker
