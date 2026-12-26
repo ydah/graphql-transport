@@ -79,6 +79,24 @@ RSpec.describe "on_disconnect", :async do
       expect(gone).to eq([{ user: "alice" }])
     end
 
+    it "is called when the server stops the request although its response exists" do
+      request = nil
+      stop = lambda do |*|
+        Async::Task.run(Fiber.scheduler) do |task|
+          task.yield # until the operation has run
+          request.stop
+        end
+        { user: "alice" }
+      end
+      app = app(on_connect: stop)
+      request = Async do |task|
+        task.yield # so that the variable is set
+        app.call(env("POST", input: '{"query":"{ ping }"}'))
+      end
+      sleep 0.01
+      expect([request.stopped?, gone]).to eq([true, [{ user: "alice" }]])
+    end
+
     it "does not hold up who closes the response, or calls it for others" do
       waits = ->(context) { sleep(0.05) && gone.push(context) }
       bodies = Array.new(3) { app(on_disconnect: waits).call(env("POST", input: '{"query":"{ ping }"}')).last }

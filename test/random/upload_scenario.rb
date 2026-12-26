@@ -49,11 +49,17 @@ class UploadScenario
 
   # Returns what went wrong.
   def run
-    before = files
-    problems = Array.new(REQUESTS) { chance(0.2) ? check_valid : check_damaged }.compact
-    left = files - before
-    problems << "#{left.size} files left" if left.any?
-    problems
+    # Other programs have such files in the shared directory too.
+    shared = ENV.fetch("TMPDIR", nil)
+    Dir.mktmpdir do |dir|
+      ENV["TMPDIR"] = dir
+      problems = Array.new(REQUESTS) { chance(0.2) ? check_valid : check_damaged }.compact
+      left = Dir.children(dir)
+      problems << "#{left.size} files left" if left.any?
+      problems
+    ensure
+      ENV["TMPDIR"] = shared
+    end
   end
 
   private
@@ -134,7 +140,6 @@ class UploadScenario
     [status, response.join]
   end
 
-  def files = Dir.children(Dir.tmpdir).grep(/\ARackMultipart/)
   def chance(probability) = @random.rand < probability # rubocop:disable Naming/PredicateMethod
   def pick(values) = values.sample(random: @random)
 end
