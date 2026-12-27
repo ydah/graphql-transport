@@ -2,6 +2,7 @@
 
 ### Added
 
+- WebSockets and SSE work in Puma 6.1 and later. All connections of a process share one thread of this gem, so they do not take Puma's own
 - `broker.graphql_transport` tells when a process loses its connection to Redis or PostgreSQL, with the `error`, and for how long it received no events, with the `duration` of `event: :reconnect`
 - `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol, and with `single_connection: true` in its single connection mode
 - `GraphQL::Transport::HTTP::App`, GraphQL over HTTP for queries and mutations, and with `max_upload_bytes:` for file uploads
@@ -30,7 +31,7 @@
 
 - Mistakes in the configuration raise an `ArgumentError` when the application boots: an `on_connect:` or `on_revalidate:` that takes another number of arguments, `persisted_documents:` in a form in which no id is found, and a wrong or misspelled option of `use GraphQL::Transport::Subscriptions`. Clients got a 4500, or `PersistedQueryNotFound`, and a misspelled option had no effect
 - An event that the broker cannot send after the commit of a transaction no longer raises out of the `transaction` block. Active Record then skipped what else waited for the commit, such as jobs. The error is logged and reported to `Rails.error`
-- `GraphQL::Transport::SSE::App` raises an error in another server than Falcon, as `WebSocket::App` does. In Puma each open response kept a thread, so a few subscribers stopped the whole application
+- `GraphQL::Transport::SSE::App` raises an error in a server that is neither Falcon nor Puma, as `WebSocket::App` does. Each open response kept a thread, so a few subscribers stopped the whole application
 - A file that the `map` of an upload names in several places can be read in each of them. All but the first read an empty file, and Active Storage failed
 - The errors for a batch without `max_batch_size:` and for a malformed upload say what is wrong instead of "Invalid GraphQL request"
 - A client from another origin gets 403 with the text "This Origin is not in allowed_origins" instead of "Forbidden"
@@ -48,6 +49,8 @@
 
 ### Fixed
 
+- With `single_connection: true`, a stream stayed open without a client, and `on_disconnect` was not called, when the server stopped the request that reserved it
+- In development with Rails 8.2, a request over SSE and a request that reloads the code could wait for each other forever
 - In development with Rails 8.2, a change of the code no longer blocks every request for as long as a client has a subscription open. Rails now waits for all requests in progress before it reloads, and a subscription is one of them, so the connections close before that
 - An unexpected error while the Redis or PostgreSQL broker connected, such as one of a `password:` proc, ended the listener, and the process received no events
 - An error that a subscriber of the `broker.graphql_transport` event raised ended the listener, and the process received no more events

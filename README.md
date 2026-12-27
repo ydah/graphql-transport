@@ -1,13 +1,13 @@
 # graphql-transport
 
-Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol, so the official `graphql-ws` client and Apollo Client's `GraphQLWsLink` can run queries, mutations and subscriptions against it. The server is pure Ruby on [Falcon](https://github.com/socketry/falcon) and [async-websocket](https://github.com/socketry/async-websocket). It also serves [GraphQL over HTTP](https://graphql.github.io/graphql-over-http/draft/), and [GraphQL over Server-Sent Events](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md) to the `graphql-sse` client. Subscriptions use graphql-ruby's own API (`GraphQL::Schema::Subscription`, `trigger`, `broadcast: true`), and events reach every server process through a broker (in-memory, Redis or PostgreSQL).
+Serve a [graphql-ruby](https://graphql-ruby.org) schema over the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol, so the official `graphql-ws` client and Apollo Client's `GraphQLWsLink` can run queries, mutations and subscriptions against it. The server is pure Ruby on [async-websocket](https://github.com/socketry/async-websocket). It runs in [Falcon](https://github.com/socketry/falcon) and in [Puma](https://puma.io). It also serves [GraphQL over HTTP](https://graphql.github.io/graphql-over-http/draft/), and [GraphQL over Server-Sent Events](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md) to the `graphql-sse` client. Subscriptions use graphql-ruby's own API (`GraphQL::Schema::Subscription`, `trigger`, `broadcast: true`), and events reach every server process through a broker (in-memory, Redis or PostgreSQL).
 
 ## Installation
 
 ```ruby
 # Gemfile
 gem "graphql-transport"
-gem "falcon"
+gem "falcon"       # or "puma"
 gem "redis-client" # only for GraphQL::Transport::Broker::Redis
 gem "pg"           # only for GraphQL::Transport::Broker::PostgreSQL
 ```
@@ -47,7 +47,7 @@ GRAPHQL_WS = GraphQL::Transport::WebSocket::App.new(
 )
 ```
 
-Mount it with `map("/graphql/ws") { run GRAPHQL_WS }` in `config.ru` and run the app with Falcon, or see [Running in Rails](#running-in-rails). Trigger events the graphql-ruby way, from any process that loads the schema, including background jobs without WebSocket connections:
+Mount it with `map("/graphql/ws") { run GRAPHQL_WS }` in `config.ru` and run the app with Falcon or Puma, or see [Running in Rails](#running-in-rails). Trigger events the graphql-ruby way, from any process that loads the schema, including background jobs without WebSocket connections:
 
 ```ruby
 AppSchema.subscriptions.trigger(:post_updated, { id: post.id }, post)
@@ -98,10 +98,18 @@ Rails.application.routes.draw do
 end
 ```
 
-- In development, start the app with `bin/rails server -u falcon`. Without `-u`, Rails prefers Puma if it is in the Gemfile, and a request for a WebSocket or SSE raises an error that says so. `falcon serve` on macOS crashes at the first PostgreSQL connection, with or without this gem; set `PGGSSENCMODE=disable` there.
-- The app needs `config.active_support.isolation_level = :fiber`. Falcon runs every request of a process in one thread, and with `:thread` one client would run with the `CurrentAttributes` and the database connection of another. Falcon sets this itself unless your Gemfile has `require: false` for it. An app that runs in Falcon without it gets an error at the first request.
-- Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader, with graphql 2.6.5 or later. In older versions an operation stops forever in Falcon when a source waits for the database. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
+- Puma needs no other setting; see [Falcon or Puma](#falcon-or-puma). For Falcon, start the app in development with `bin/rails server -u falcon`, because Rails prefers Puma if both are in the Gemfile. `falcon serve` on macOS crashes at the first PostgreSQL connection, with or without this gem; set `PGGSSENCMODE=disable` there.
+- The app needs `config.active_support.isolation_level = :fiber`. All connections of a process share one thread, and with `:thread` one client would run with the `CurrentAttributes` and the database connection of another. Falcon sets this itself unless your Gemfile has `require: false` for it. An app without it gets an error at the first request.
+- Use `GraphQL::Dataloader::AsyncDataloader` if the schema uses a dataloader, with graphql 2.6.5 or later. In older versions an operation stops forever when a source waits for the database. `GraphQL::Dataloader` resolves fields in blocking fibers, so while one waits for the database or an HTTP response, no other client of the process is served.
 - Operations, updates and the callbacks run in the application's executor. Database connections that they lease go back to the pool when they end, and not when the client disconnects. Fields that a dataloader resolves run in fibers of their own, so call `with_connection` there instead of `lease_connection`.
+
+### Falcon or Puma
+
+In Puma, a connection takes one of the server's threads only until it is open. Then a thread of this gem, one per process, takes over its socket. It serves all WebSockets and SSE responses of the process and runs their operations and updates, as Falcon's only thread does. `RAILS_MAX_THREADS` therefore does not limit how many clients can connect, and requests to the rest of the app keep Puma's threads. With 1,000 open WebSockets in a Puma of 3 threads, events arrived as fast as in Falcon, and other requests got their answers in less than a millisecond in our measurement.
+
+- Puma has to be 6.1 or later, and cannot use its own TLS (`ssl://`) for these connections. Let a proxy in front of it take the TLS connections, as is usual.
+- An operation that computes for long holds up all connections of its process, in Falcon as in Puma. In Puma it also competes with the other requests for Ruby's lock. Add workers (`WEB_CONCURRENCY`), or run the endpoints in processes of their own.
+- When Puma stops, clients get 1001 as in Falcon. The process waits up to 5 seconds for their answers. A hot restart (`SIGUSR2`) of a Puma without workers cuts the connections without it, and clients connect again.
 
 ### The viewer in resolvers
 
@@ -418,7 +426,7 @@ With SSE, every operation is a connection. In the single connection mode a conne
 
 In a Rails app, `Rails.error` hears of every error that an operation, an update or a callback raises, and so do the error trackers that subscribe to it.
 
-`GraphQL::Transport.stats` returns what the current process is serving, for a metrics endpoint for example. Each Falcon process has its own numbers.
+`GraphQL::Transport.stats` returns what the current process is serving, for a metrics endpoint for example. Each process has its own numbers.
 
 ```ruby
 GraphQL::Transport.stats
@@ -458,6 +466,7 @@ The gem ships RBS signatures of its public API. In a Steepfile, `library "graphq
 | Ruby | 3.3, 3.4, 4.0 |
 | graphql | >= 2.5, < 3 (tested with 2.5.0 and the latest 2.6, with and without `GraphQL::Execution::Next`) |
 | falcon | 0.5x (tested with 0.57.0) |
+| puma | >= 6.1 (tested with 6.6.1, 7.2.0 and 8.2.1) |
 | async / async-websocket | 2.x / >= 0.30 |
 | redis-client | 0.2x and later, for the Redis broker |
 | pg | 1.x (tested with 1.7.1), for the PostgreSQL broker |
@@ -469,7 +478,7 @@ With `GraphQL::Execution::Next`, fields that return Hashes need `hash_key:`, and
 
 ## Limitations
 
-- WebSockets and SSE need Falcon. With another server, such as Puma, their requests raise an error.
+- WebSockets and SSE need Falcon or Puma. With another server, such as WEBrick, their requests raise an error.
 - The single connection mode of GraphQL over Server-Sent Events needs every request of a client to reach the same process.
 - Delivery across processes is at most once (see Brokers).
 - `@defer` and `@stream` are not supported.
@@ -481,9 +490,10 @@ bin/setup
 bundle exec rake               # specs and RuboCop
 (cd test/conformance && npm ci)
 bundle exec rake random        # clients that act in random orders; SEEDS=1..100 chooses them
-bundle exec rake conformance   # the graphql-ws and graphql-sse clients against Falcon, also with 2 processes
+bundle exec rake conformance   # the graphql-ws and graphql-sse clients against Falcon and Puma, also with 2 processes
 
-# Changes the code of a Rails application that has open subscriptions; RAILS=main takes the development version of Rails
+# Changes the code of a Rails application that has open subscriptions; RAILS=main takes the development version of Rails,
+# and SERVER=puma runs it in Puma
 export BUNDLE_GEMFILE=gemfiles/rails.gemfile
 bundle install && bundle exec ruby -W0 test/rails/run.rb
 ```

@@ -5,13 +5,14 @@ require "rack/mock"
 class SSEScenario < Scenario
   KEEPALIVE = GraphQL::Transport::SSE::Stream::KEEPALIVE
   COMPLETE = GraphQL::Transport::SSE::Stream::COMPLETE
+  CONFIG = Struct.new(:reloading_enabled?).new(false)
   EVENT = /\Aevent: (next|complete)\ndata: [^\n]*\n\n\z/
 
   private
 
   def start
     # As in Rails, where a task of its own makes the response, or not.
-    application = Struct.new(:executor).new(Class.new { def self.wrap = yield }) if chance(0.5)
+    application = Struct.new(:executor, :config).new(Class.new(ActiveSupport::Executor), CONFIG) if chance(0.5)
     GraphQL::Transport::Executor.define_singleton_method(:application) { application }
     ActiveSupport::IsolatedExecutionState.isolation_level = :fiber
     @single = chance(0.6)

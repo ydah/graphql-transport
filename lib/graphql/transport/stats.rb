@@ -11,10 +11,11 @@ module GraphQL
         # A session answers operation_count and outbox_size.
         def add(session) = @sessions[session] = true
         def delete(session) = @sessions.delete(session)
+        def sessions = @sessions.keys
         def track(subscriptions) = @subscriptions[subscriptions] = true
 
         def to_h
-          sessions = @sessions.keys
+          sessions = self.sessions
           { connections: sessions.size, operations: sessions.sum(&:operation_count),
             topics: @subscriptions.keys.sum(&:topic_count), max_outbox_size: sessions.map(&:outbox_size).max || 0 }
         end

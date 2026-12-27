@@ -54,8 +54,7 @@ module GraphQL
           request = Rack::Request.new(env)
           refusal = refuse(request, methods: @methods) and return refusal
 
-          verify_falcon!
-          Executor.application ? respond_in_own_task(request) : respond(request)
+          in_reactor(env) { Executor.application ? respond_in_own_task(request) : respond(request) }
         end
 
         private
@@ -64,7 +63,7 @@ module GraphQL
         # connections and CurrentAttributes of on_connect and of the operation.
         def respond_in_own_task(request)
           task = Async(finished: Async::Condition.new) { respond(request) }
-          response = task.wait
+          response = Executor.await { task.wait }
         ensure
           abandon(task) if task && !response
         end

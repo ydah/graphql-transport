@@ -58,9 +58,11 @@ jobs:
       fail-fast: false
       matrix:
         rails: [released, main]
+        server: [falcon, puma]
     env:
       BUNDLE_GEMFILE: gemfiles/rails.gemfile
       RAILS: ${{ matrix.rails }}
+      SERVER: ${{ matrix.server }}
     steps:
       - uses: actions/checkout@v6
         with:

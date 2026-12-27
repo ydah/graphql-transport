@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 # Changes the code of a Rails application in development while clients have subscriptions open. The next request has to
-# get an answer from the new code, and the subscriptions, which would keep the old one, have to end.
+# get an answer from the new code, and the subscriptions, which would keep the old one, have to end. SERVER=puma runs it
+# in Puma instead of Falcon.
 require "json"
 require "net/http"
 require "timeout"
@@ -44,6 +45,8 @@ File.write(File.join(ROOT, "config/routes.rb"), <<~RUBY)
     mount GraphQL::Transport::WebSocket::App.new(**options), at: "/ws"
     mount GraphQL::Transport::SSE::App.new(**options), at: "/sse"
     mount GraphQL::Transport::HTTP::App.new(**options), at: "/http"
+    slow = ->(*) { sleep(0.5) && {} }
+    mount GraphQL::Transport::SSE::App.new(**options, on_connect: slow), at: "/slow"
   end
 RUBY
 write_schema(0)
@@ -73,6 +76,15 @@ end
 
 def version = JSON.parse(post("/http", { query: "{ version }" }, "application/json").body).dig("data", "version")
 
+# The operation starts when the next request waits to unload the code, and needs the lock that this one waits for.
+def reload_during_a_request
+  slow = Thread.new { post("/slow", { query: "{ version }" }, "text/event-stream").body }
+  sleep 0.25
+  write_schema(3)
+  raise "the new code should answer 3" unless version == 3
+  raise "the request that was running should get an answer" unless slow.value.include?('"version":')
+end
+
 def subscribe_over_sse
   post("/sse", SUBSCRIPTION, "text/event-stream", &:read_body)
 rescue EOFError
@@ -94,9 +106,18 @@ rescue Protocol::WebSocket::ClosedError
   nil # closed with 1001, as it should be
 end
 
-Thread.new do
-  endpoint = Async::HTTP::Endpoint.parse("http://127.0.0.1:#{PORT}")
-  Sync { Falcon::Server.new(Falcon::Server.middleware(Rails.application), endpoint).run }
+if ENV["SERVER"] == "puma"
+  require "puma"
+  require "puma/server"
+  # The two subscriptions would leave no thread for the request that reloads the code, if they kept theirs.
+  server = Puma::Server.new(Rails.application, nil, min_threads: 2, max_threads: 2)
+  server.add_tcp_listener("127.0.0.1", PORT)
+  server.run
+else
+  Thread.new do
+    endpoint = Async::HTTP::Endpoint.parse("http://127.0.0.1:#{PORT}")
+    Sync { Falcon::Server.new(Falcon::Server.middleware(Rails.application), endpoint).run }
+  end
 end
 
 Timeout.timeout(60) do
@@ -115,5 +136,6 @@ Timeout.timeout(60) do
 
     clients.each(&:join)
   end
+  reload_during_a_request
 end
-puts "Rails #{Rails.version}: the code reloads with open subscriptions"
+puts "Rails #{Rails.version}, #{ENV.fetch("SERVER", "falcon")}: the code reloads with open subscriptions"

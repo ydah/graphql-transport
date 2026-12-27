@@ -21,13 +21,13 @@ test("SIGTERM closes WebSockets with 1001, aborts event streams and calls on_dis
     assert.rejects(running.done, (event) => event.code === 1001),
     assert.rejects(events.done, { name: "NetworkError" }),
   ]);
-  process.kill(Number(process.env.FALCON_PID), "SIGTERM");
+  process.kill(Number(process.env.SERVER_PID), "SIGTERM");
   await outcomes;
 
   let calls;
   for (let i = 0; i < 40 && calls !== 3; i++) {
     await sleep(50);
-    calls = (await readFile(process.env.FALCON_LOG, "utf8")).match(/^disconnected /gm)?.length;
+    calls = (await readFile(process.env.SERVER_LOG, "utf8")).match(/^disconnected /gm)?.length;
   }
   assert.equal(calls, 3);
 });

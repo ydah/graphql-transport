@@ -280,7 +280,8 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
       completed = 0
       executor.to_complete { completed += 1 }
       app = GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: [])
-      stub_const("Rails", Struct.new(:application).new(Struct.new(:executor).new(executor)))
+      config = double(reloading_enabled?: false)
+      stub_const("Rails", Struct.new(:application).new(Struct.new(:executor, :config).new(executor, config)))
       env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"{ ping }"}',
                                            "HTTP_ACCEPT" => "text/event-stream", "CONTENT_TYPE" => "application/json")
       executor.wrap do # as Rails' middleware does for every request

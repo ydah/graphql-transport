@@ -58,9 +58,11 @@ module GraphQL
           end
           @reserved[token] = [stream, now + RESERVATION_TIMEOUT]
           @shutdown.add(stream)
-          @expiry ||= expire_reservations
+          expire_reservations unless @expiry
           stream.register(context)
-          text_response(201, token, "cache-control" => "no-store")
+          response = text_response(201, token, "cache-control" => "no-store")
+        ensure
+          stream&.close unless response # the server stopped the request, and the client has no token
         end
 
         def stream_events(token, stream)
@@ -113,7 +115,8 @@ module GraphQL
 
         # Not a child of the request's task, which ends before.
         def expire_reservations
-          Async::Task.run(Fiber.scheduler, transient: true, annotation: "graphql-transport reservations") do
+          Async::Task.run(Fiber.scheduler, transient: true, annotation: "graphql-transport reservations") do |task|
+            @expiry = task
             while (stream, expires_at = @reserved.first&.last)
               left = expires_at - now
               left.positive? ? sleep(left) : stream.close

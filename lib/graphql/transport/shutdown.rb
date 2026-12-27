@@ -12,6 +12,7 @@ module GraphQL
       def initialize
         @sessions = {}.compare_by_identity
         @idle = nil # closed to end the watcher, which would keep the reactor running
+        @in_reactor = false # whether the sessions run in the reactor of this gem
         application = ::Rails.application if defined?(::Rails.application)
         @reloader = application&.reloader
       end
@@ -19,6 +20,7 @@ module GraphQL
       def add(session)
         return unless Async::Task.current?
 
+        @in_reactor = Reactor.current?
         shut_down_before_reload if @reloader
         @sessions[session] = true
         start_watcher unless @idle
@@ -50,7 +52,12 @@ module GraphQL
         end
       end
 
-      def shut_down_sessions = @sessions.keys.each(&:shut_down) # rubocop:disable Style/HashEachMethods
+      # Rails reloads the code in the thread of a request.
+      def shut_down_sessions
+        return Reactor.run { shut_down_sessions } if @in_reactor && Reactor.elsewhere?
+
+        @sessions.keys.each(&:shut_down) # rubocop:disable Style/HashEachMethods
+      end
     end
   end
 end

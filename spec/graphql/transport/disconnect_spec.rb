@@ -81,8 +81,8 @@ RSpec.describe "on_disconnect", :async do
 
     it "is called when the server stops the request although its response exists" do
       # Only in Rails does another task make the response.
-      executor = Class.new { def self.wrap = yield }
-      allow(GraphQL::Transport::Executor).to receive_messages(application: double(executor: executor), verify!: nil)
+      application = double(executor: Class.new(ActiveSupport::Executor), config: double(reloading_enabled?: false))
+      allow(GraphQL::Transport::Executor).to receive_messages(application: application, verify!: nil)
       request = nil
       stop = lambda do |*|
         Async::Task.run(Fiber.scheduler) do |task|
@@ -98,6 +98,24 @@ RSpec.describe "on_disconnect", :async do
       end
       request.wait
       sleep 0.01
+      expect([request.stopped?, gone]).to eq([true, [{ user: "alice" }]])
+    end
+
+    it "is called when the server stops the request that reserves a stream" do
+      request = nil
+      stop = lambda do |*|
+        Async::Task.run(Fiber.scheduler) do |task|
+          task.yield # until the stream is reserved, which starts a task
+          request.stop
+        end
+        { user: "alice" }
+      end
+      app = app(on_connect: stop, single_connection: true)
+      request = Async do |task|
+        task.yield # so that the variable is set
+        app.call(env("PUT"))
+      end
+      request.wait
       expect([request.stopped?, gone]).to eq([true, [{ user: "alice" }]])
     end
 

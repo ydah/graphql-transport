@@ -16,12 +16,28 @@ module GraphQL
 
       private
 
-      # Another server would give every connection a thread for as long as it is open, and soon have none left.
-      def verify_falcon!
-        return if Async::Task.current?
+      # Runs the block, which returns a response, where its connection can stay open. In Falcon that is right here.
+      def in_reactor(env, &)
+        return yield if Async::Task.current?
 
-        raise GraphQL::Error, "#{self.class} needs Falcon, and another server runs this application. " \
-                              "In Rails, start it with: bin/rails server -u falcon"
+        verify_server!(env)
+        status, headers, body = Reactor.call(&)
+        [status, headers, body.is_a?(Array) ? body : Reactor::Handover.new(body)]
+      end
+
+      def verify_server!(env)
+        unless env["rack.hijack?"]
+          raise GraphQL::Error, "#{self.class} needs Falcon or Puma, and another server runs this application. " \
+                                "In Rails, start it with: bin/rails server -u puma"
+        end
+        # Older ones do not hand over the socket of a WebSocket, and the client would wait forever.
+        if defined?(::Puma::Const::VERSION) && Gem::Version.new(::Puma::Const::VERSION) < Gem::Version.new("6.1")
+          raise GraphQL::Error, "#{self.class} needs Puma 6.1 or later, got #{::Puma::Const::VERSION}"
+        end
+        return if env["puma.socket"].nil? || env["puma.socket"].is_a?(BasicSocket)
+
+        raise GraphQL::Error, "#{self.class} cannot use the TLS of Puma. Let a proxy in front of it take the TLS " \
+                              "connections, or use Falcon"
       end
 
       # Middleware such as Rails' may modify the response, so it must not be shared.

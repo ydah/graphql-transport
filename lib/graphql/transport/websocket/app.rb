@@ -42,8 +42,7 @@ module GraphQL
             return text_response(426, "WebSocket upgrade required")
           end
 
-          verify_falcon!
-          upgrade(env)
+          in_reactor(env) { upgrade(env) }
         end
 
         private

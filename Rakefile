@@ -14,11 +14,20 @@ task default: %i[spec rubocop]
 require "fileutils"
 require "socket"
 
-def with_falcon(env:, count:, log:)
+def server_command(server, port, count)
+  config = "test/conformance/server/config.ru"
+  case server
+  when "Falcon"
+    ["falcon", "serve", "--bind", "http://127.0.0.1:#{port}", "--count", count.to_s, "--config", config]
+  when "Puma" # with fewer threads than the tests open connections
+    ["puma", "-b", "tcp://127.0.0.1:#{port}", "-t", "2:2", "-w", (count > 1 ? count : 0).to_s, config]
+  end
+end
+
+def with_server(server, env:, count:, log:)
   port = Addrinfo.tcp("127.0.0.1", 0).bind { |socket| socket.local_address.ip_port }
   FileUtils.mkdir_p(File.dirname(log))
-  pid = Process.spawn(env, "bundle", "exec", "falcon", "serve", "--bind", "http://127.0.0.1:#{port}",
-                      "--count", count.to_s, "--config", "test/conformance/server/config.ru", %i[out err] => log)
+  pid = Process.spawn(env, "bundle", "exec", *server_command(server, port, count), %i[out err] => log)
   wait_for_port(port)
   yield "ws://127.0.0.1:#{port}/graphql", pid
 ensure
@@ -34,7 +43,7 @@ def wait_for_port(port, timeout: 30)
     TCPSocket.new("127.0.0.1", port).close
   rescue SystemCallError
     if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-      raise "Falcon did not listen on #{port} within #{timeout}s"
+      raise "The server did not listen on #{port} within #{timeout}s"
     end
 
     sleep 0.2
@@ -42,7 +51,7 @@ def wait_for_port(port, timeout: 30)
   end
 end
 
-desc "Run the graphql-ws and graphql-sse conformance tests against Falcon (needs Node, Redis and PostgreSQL)"
+desc "Run the graphql-ws and graphql-sse conformance tests against Falcon and Puma (needs Node, Redis and PostgreSQL)"
 task :conformance do
   redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379")
   postgres_url = ENV.fetch("POSTGRES_URL", "postgresql:///graphql_transport_test")
@@ -52,11 +61,11 @@ task :conformance do
     ["Redis broker across 2 processes", { "BROKER_URL" => redis_url }, 2, "multiprocess"],
     ["PostgreSQL broker across 2 processes", { "BROKER_URL" => postgres_url }, 2, "multiprocess"],
     ["server shutdown", {}, 1, "shutdown"]
-  ].each_with_index do |(label, env, count, dir), index|
-    puts "== conformance: #{label}"
+  ].product(%w[Falcon Puma]).each_with_index do |((label, env, count, dir), server), index|
+    puts "== conformance: #{label} on #{server}"
     log = "tmp/conformance-#{index}.log"
-    with_falcon(env: env, count: count, log: log) do |url, pid|
-      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url, "FALCON_PID" => pid.to_s, "FALCON_LOG" => log),
+    with_server(server, env: env, count: count, log: log) do |url, pid|
+      sh(env.merge("GRAPHQL_TRANSPORT_URL" => url, "SERVER_PID" => pid.to_s, "SERVER_LOG" => log),
          "node", "--test", "--test-force-exit", "test/conformance/#{dir}/*.test.mjs")
     end
   end

@@ -6,7 +6,7 @@ module GraphQL
     # pool and CurrentAttributes are reset. A connection's own request ends only with the connection.
     module Executor
       NEEDS_FIBERS = "Set `config.active_support.isolation_level = :fiber` in config/application.rb. The clients of " \
-                     "a Falcon process share one thread, so with :thread they would get each other's Current.user"
+                     "a process share one thread, so with :thread they would get each other's Current.user"
 
       # Called for every client before any code of the application runs for it.
       def self.verify!
@@ -17,6 +17,22 @@ module GraphQL
 
       # The Rails application, if there is one.
       def self.application = (::Rails.application if defined?(::Rails.application))
+
+      # Waits for application code that runs in another task or thread. A request holds the lock with which Rails keeps
+      # code from being unloaded, and that code needs the lock too, but cannot get it while another request waits to
+      # unload. So this request gives the lock back meanwhile.
+      def self.await
+        application = self.application
+        return yield unless application&.executor&.active? && application.config.reloading_enabled?
+
+        interlock = ActiveSupport::Dependencies.interlock
+        interlock.done_running
+        begin
+          yield
+        ensure
+          interlock.start_running
+        end
+      end
 
       def self.wrap(&)
         application = self.application
