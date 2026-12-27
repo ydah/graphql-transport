@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 # The oldest versions that the gemspec allows. This graphql cannot use json 3.
+ENV["PUMA_VERSION"] = "6.1.0"
 eval_gemfile "../Gemfile"
 gem "async-websocket", "0.30.0"
 gem "graphql", "2.5.0"

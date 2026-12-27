@@ -15,5 +15,5 @@ gem "rubocop"
 gem "activesupport"
 gem "falcon"
 gem "pg"
-gem "puma"
+gem "puma", ENV.fetch("PUMA_VERSION", ">= 6.1")
 gem "redis-client"

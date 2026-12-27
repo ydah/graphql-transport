@@ -466,7 +466,7 @@ The gem ships RBS signatures of its public API. In a Steepfile, `library "graphq
 | Ruby | 3.3, 3.4, 4.0 |
 | graphql | >= 2.5, < 3 (tested with 2.5.0 and the latest 2.6, with and without `GraphQL::Execution::Next`) |
 | falcon | 0.5x (tested with 0.57.0) |
-| puma | >= 6.1 (tested with 6.6.1, 7.2.0 and 8.2.1) |
+| puma | >= 6.1 (tested with 6.1.0, 6.6.1, 7.2.0 and 8.2.1) |
 | async / async-websocket | 2.x / >= 0.30 |
 | redis-client | 0.2x and later, for the Redis broker |
 | pg | 1.x (tested with 1.7.1), for the PostgreSQL broker |

@@ -232,7 +232,7 @@ DEPENDENCIES
   graphql-transport!
   irb
   pg
-  puma
+  puma (>= 6.1)
   rake (>= 13.0)
   redis-client
   rspec
