@@ -213,7 +213,7 @@ GRAPHQL_SSE = GraphQL::Transport::SSE::App.new(
 )
 ```
 
-It implements the "distinct connections mode" of the [graphql-sse protocol](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md): each operation is one request, and its response streams `next` events and then `complete`. This is the default mode of the `graphql-sse` client. Browsers allow only 6 connections per host over HTTP/1.1, so serve it over HTTP/2.
+It implements the "distinct connections mode" of the [graphql-sse protocol](https://github.com/enisdenjo/graphql-sse/blob/master/PROTOCOL.md): each operation is one request, and its response streams `next` events and then `complete`. This is the default mode of the `graphql-sse` client. urql needs no other package: a client with this endpoint as its `url` and `fetchSubscriptions: true` runs queries, mutations and subscriptions on it. Browsers allow only 6 connections per host over HTTP/1.1, so serve it over HTTP/2.
 
 If you cannot, pass `single_connection: true` to also serve clients created with `singleConnection: true`. All operations of such a client share one stream. The stream lives in one server process, and every request of the client has to reach that process, so run Falcon with `--count 1`, and with several hosts route each client to the same one. `on_connect` runs for the reservation of the stream and for each operation.
 
