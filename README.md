@@ -288,7 +288,12 @@ GRAPHQL_HTTP = GraphQL::Transport::HTTP::App.new(
 )
 ```
 
-The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persistedQuery.sha256Hash`, as Apollo's clients send it. The prefix `sha256:` is removed before the lookup. A client that sends no `query` with an unknown id gets the error `PersistedQueryNotFound`. With `graphql-ws`, whose client insists on a `query`, send `{ query: "", documentId }`. Apollo Client's `PersistedQueryLink` works with the HTTP endpoint as it is.
+The id is `documentId`, as in the GraphQL over HTTP draft, or `extensions.persistedQuery.sha256Hash`, as Apollo's clients send it. The prefix `sha256:` is removed before the lookup. A client that sends no `query` with an unknown id gets the error `PersistedQueryNotFound`. With `graphql-ws`, whose client insists on a `query`, send `{ query: "", documentId }`. Apollo Client's `PersistedQueryLink` works with the HTTP endpoint as it is. The file that Apollo's `generate-persisted-query-manifest` writes holds a list, so make a Hash of it:
+
+```ruby
+manifest = JSON.parse(File.read("persisted-query-manifest.json"))
+persisted_documents: manifest["operations"].to_h { |operation| operation.values_at("id", "body") },
+```
 
 By default the endpoints do not keep the documents that clients send, so `PersistedQueryLink` sends every request twice whose document is not in `persisted_documents:`. For automatic persisted queries, where the first client that sends a document makes it known, pass `register_document:` too:
 

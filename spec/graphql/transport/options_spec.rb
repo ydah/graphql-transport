@@ -64,10 +64,12 @@ RSpec.describe GraphQL::Transport::Options do
   end
 
   it "refuses documents that no id would find" do
-    ["persisted.json", Pathname("persisted.json"), ["{ ping }"], { a: "{ ping }" }, { "sha256:a" => "{ ping }" }]
+    apollo_manifest = { "version" => 1, "operations" => [{ "id" => "a", "name" => "Ping", "body" => "{ ping }" }] }
+    ["persisted.json", Pathname("persisted.json"), ["{ ping }"], { a: "{ ping }" }, { "sha256:a" => "{ ping }" },
+     apollo_manifest]
       .each do |documents|
         expect { build(apps[2], persisted_documents: documents) }
-          .to raise_error(ArgumentError, /\Apersisted_documents must be a Hash of documents by id/)
+          .to raise_error(ArgumentError, /\Apersisted_documents must be a Hash of document texts by id/)
       end
     [{ "a" => "{ ping }" }, {}, ->(_id) {}, nil].each do |documents|
       expect(build(apps[2], persisted_documents: documents)).to respond_to(:call)

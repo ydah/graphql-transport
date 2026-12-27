@@ -24,7 +24,9 @@ module GraphQL
       end.curry
       # A text such as a file name also has [], which would find no document.
       DOCUMENTS = lambda do |value|
-        next value.keys.all? { |id| id.is_a?(String) && !id.start_with?("sha256:") } if value.is_a?(Hash)
+        if value.is_a?(Hash)
+          next value.all? { |id, text| id.is_a?(String) && !id.start_with?("sha256:") && text.is_a?(String) }
+        end
 
         value.nil? || (value.respond_to?(:[]) && !value.is_a?(String) && !value.is_a?(Array))
       end
@@ -47,7 +49,7 @@ module GraphQL
         max_upload_bytes: ["a number or nil", OPTIONAL_NUMBER],
         max_batch_size: ["a number or nil", OPTIONAL_NUMBER],
         revalidate_every: ["a number or nil", OPTIONAL_NUMBER],
-        persisted_documents: ['a Hash of documents by id, without the prefix "sha256:", or a lambda', DOCUMENTS],
+        persisted_documents: ['a Hash of document texts by id, without the prefix "sha256:", or a lambda', DOCUMENTS],
         register_document: ["callable with the id and the document",
                             ->(value) { value.nil? || CALLABLE_WITH[2, value] }]
       }.freeze
