@@ -62,6 +62,32 @@ RSpec.describe "Puma" do
     end
   end
 
+  describe "several processes without a broker between them" do
+    def call(workers)
+      config = double(options: { workers: workers })
+      env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"{ ping }"}', "rack.hijack?" => true,
+                                           "puma.config" => config, "CONTENT_TYPE" => "application/json",
+                                           "HTTP_ACCEPT" => "text/event-stream")
+      app.call(env).last.close
+    end
+
+    it "raises an error in Puma, where clients would miss events" do
+      expect { call(2) }.to raise_error(GraphQL::Error, /needs a broker between the 2 workers .*Redis.new/)
+      expect { call(1) }.not_to raise_error
+      allow(TestApp::Schema.subscriptions).to receive(:broker).and_return(GraphQL::Transport::Broker::Base.new)
+      expect { call(2) }.not_to raise_error
+    end
+
+    it "warns once under falcon serve, unless the application chose the broker" do
+      memory = GraphQL::Transport::Broker::Memory
+      expect(Console).to receive(:warn).with(anything, /starts a process for every CPU/).once
+      memory.new(default: true).subscribe("in a server of one process") { nil }
+      stub_const("Async::Container", Module.new)
+      memory.new.subscribe("chosen") { nil }
+      memory.new(default: true).then { |broker| 2.times { |i| broker.subscribe(i.to_s) { nil } } }
+    end
+  end
+
   it "closes a stream whose client left before the headers" do
     body = instance_double(GraphQL::Transport::SSE::Stream)
     closed = Thread::Queue.new

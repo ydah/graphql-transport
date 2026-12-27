@@ -29,6 +29,7 @@
 
 ### Changed
 
+- WebSockets and SSE raise an error in a Puma with several workers when the schema has only the in-memory broker, and `falcon serve` logs a warning when the schema names no broker. Clients missed the events of the other processes without a sign
 - Mistakes in the configuration raise an `ArgumentError` when the application boots: an `on_connect:` or `on_revalidate:` that takes another number of arguments, `persisted_documents:` in a form in which no id is found, and a wrong or misspelled option of `use GraphQL::Transport::Subscriptions`. Clients got a 4500, or `PersistedQueryNotFound`, and a misspelled option had no effect
 - An event that the broker cannot send after the commit of a transaction no longer raises out of the `transaction` block. Active Record then skipped what else waited for the commit, such as jobs. The error is logged and reported to `Rails.error`
 - `GraphQL::Transport::SSE::App` raises an error in a server that is neither Falcon nor Puma, as `WebSocket::App` does. Each open response kept a thread, so a few subscribers stopped the whole application

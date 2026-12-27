@@ -21,6 +21,7 @@ module GraphQL
         return yield if Async::Task.current?
 
         verify_server!(env)
+        verify_broker!(env)
         status, headers, body = Reactor.call(&)
         [status, headers, body.is_a?(Array) ? body : Reactor::Handover.new(body)]
       end
@@ -38,6 +39,16 @@ module GraphQL
 
         raise GraphQL::Error, "#{self.class} cannot use the TLS of Puma. Let a proxy in front of it take the TLS " \
                               "connections, or use Falcon"
+      end
+
+      def verify_broker!(env)
+        workers = env["puma.config"]&.options&.[](:workers).to_i
+        subscriptions = @config.schema.subscriptions
+        return unless workers > 1 && subscriptions.is_a?(Subscriptions) && subscriptions.broker.is_a?(Broker::Memory)
+
+        raise GraphQL::Error, "#{@config.schema} needs a broker between the #{workers} workers of Puma, or clients " \
+                              "miss the events of the other workers: `use GraphQL::Transport::Subscriptions, " \
+                              "broker: GraphQL::Transport::Broker::Redis.new(url: ...)`"
       end
 
       # Middleware such as Rails' may modify the response, so it must not be shared.

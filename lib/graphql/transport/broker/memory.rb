@@ -7,8 +7,15 @@ module GraphQL
     module Broker
       # Single-process broker.
       class Memory < Base
-        def initialize
-          super
+        ALONE = "Clients miss the events of other processes, because the schema has no broker, and `falcon serve` " \
+                "starts a process for every CPU. Pass `broker: GraphQL::Transport::Broker::Redis.new(url: ...)`, or " \
+                "with `--count 1` `broker: GraphQL::Transport::Broker::Memory.new`"
+        private_constant :ALONE
+
+        # default is whether the application did not name a broker.
+        def initialize(default: false)
+          super()
+          @warn = default
           @handlers = {}
           @pending = {} # channel => the payloads its task has yet to deliver, in order
           @in_reactor = false # whether the handlers have to be called in the reactor of this gem
@@ -27,6 +34,7 @@ module GraphQL
         end
 
         def subscribe(channel, &handler)
+          warn_of_processes if @warn
           @in_reactor = Reactor.current?
           @handlers[channel] = handler
         end
@@ -34,6 +42,12 @@ module GraphQL
         def unsubscribe(channel) = @handlers.delete(channel)
 
         private
+
+        # Only `falcon serve` and `falcon host` load the container. The process cannot tell how many there are.
+        def warn_of_processes
+          @warn = false
+          Console.warn(self, ALONE) if defined?(::Async::Container)
+        end
 
         def deliver(channel)
           while (payload = @pending[channel].shift)

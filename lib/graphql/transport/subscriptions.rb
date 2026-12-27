@@ -30,8 +30,8 @@ module GraphQL
       # concurrency is how many subscribers' results of one event run at the same time. With shared_dataloader, a result
       # finds in the dataloader what those before it loaded for the same event. With reconnect_clients, clients that may
       # have missed an event, because the broker lost its connection, are disconnected, so that they connect again.
-      def initialize(broker: Broker::Memory.new, concurrency: 1, shared_dataloader: false, reconnect_clients: false,
-                     **rest)
+      def initialize(broker: Broker::Memory.new(default: true), concurrency: 1, shared_dataloader: false,
+                     reconnect_clients: false, **rest)
         verify!(broker, concurrency, rest.keys - INHERITED_OPTIONS)
         super(**rest)
         @broker = broker
