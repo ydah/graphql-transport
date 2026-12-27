@@ -328,6 +328,8 @@ These results are built one after another, so the time that each waits for the d
 
 Each result also loads its records again. `use GraphQL::Transport::Subscriptions, shared_dataloader: true` keeps one dataloader for all subscribers of an event, so a record that every subscriber selects is loaded once per event instead of once per subscriber. With 100 subscribers and one load of 2 ms each, an event took 16 ms instead of 280. The schema needs `use GraphQL::Dataloader` or `use GraphQL::Dataloader::AsyncDataloader`; with `concurrency: 10`, up to ten dataloaders load the record. Turn it on only if every `GraphQL::Dataloader::Source` whose result depends on the viewer takes the viewer as an argument, as in `dataloader.with(LikedByViewer, context[:current_user])`. A source that finds the viewer elsewhere, such as in `Current.user`, would give one subscriber the data of another.
 
+The fields of [graphql-nested_connections](https://github.com/ydah/graphql-nested_connections) are such sources, also with a `filter:` that depends on the viewer: it loads together only for the subscribers who see the same rows. An event for 100 subscribers who select a post's latest comment, its first three comments and their `totalCount` took 5 queries instead of 302.
+
 ### Brokers
 
 | Broker | Use | Delivery |
