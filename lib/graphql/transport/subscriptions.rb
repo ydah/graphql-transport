@@ -23,7 +23,8 @@ module GraphQL
       INHERITED_OPTIONS = GraphQL::Subscriptions.instance_method(:initialize).parameters.map(&:last).freeze
       private_constant :DATALOADER, :INHERITED_OPTIONS
       OPAQUE = "it has neither a GlobalID nor a JSON form. For Active Record objects in a Rails app without " \
-               "Active Job, require \"global_id/railtie\" in config/application.rb"
+               "Active Job, require \"global_id/railtie\" in config/application.rb. Without Rails, add the " \
+               "globalid gem, set GlobalID.app, and include GlobalID::Identification in the model"
 
       attr_reader :broker, :connections
 
