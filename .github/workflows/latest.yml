@@ -41,7 +41,7 @@ jobs:
           echo 'gem "graphql", github: "rmosolgo/graphql-ruby", branch: "master"' >> Gemfile
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
       - run: bundle install
       - run: bundle list
       - run: bundle exec rspec
@@ -69,6 +69,6 @@ jobs:
           persist-credentials: false
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
       - run: bundle install
       - run: bundle exec ruby -W0 test/rails/run.rb
