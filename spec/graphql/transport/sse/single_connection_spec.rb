@@ -120,12 +120,12 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
   end
 
   it "drops a stream that was not opened in time, without another request" do
-    stub_const("#{described_class}::RESERVATION_TIMEOUT", 0.05)
-    options[:on_disconnect] = ->(context) { (@gone ||= []) << context }
-    operate("s", subscription)
+    stub_const("#{described_class}::RESERVATION_TIMEOUT", 0.5)
+    gone = Thread::Queue.new
+    options[:on_disconnect] = ->(context) { gone << context }
     @body = request("GET", "/graphql?token=#{request("PUT").last.first}").last
-    sleep 0.1
-    expect([topics, @gone]).to eq([0, [{ user: "alice" }]])
+    operate("s", subscription)
+    expect([gone.pop(timeout: 10), gone.size, topics]).to eq([{ user: "alice" }, 0, 0])
     expect(request("GET", "/graphql?token=#{token}").first).to eq(404)
     expect(@body.closed?).to be(false)
   end
