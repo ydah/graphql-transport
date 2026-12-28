@@ -84,6 +84,22 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     expect(operate("a", "{ viewer }").first).to eq(202)
   end
 
+  it "refuses a second reader, an operation id in use, and a request without one or without a query" do
+    expect(request("PUT").first).to eq(201)
+    open
+    operate("s", subscription)
+    expect([request("GET", "/graphql?token=#{token}"), operate("s", "{ viewer }"), operate(nil, "{ viewer }"),
+            operate("", "{ viewer }"), operate("q", nil), request("DELETE", "/graphql?token=#{token}")].map(&:first))
+      .to eq([409, 409, 400, 400, 400, 400])
+    trigger("still open")
+    expect(Array.new(2) { @body.read }).to eq([":\n\n", updated("s", "still open")])
+  end
+
+  it "reserves nothing for a client that on_connect refuses" do
+    allow(on_connect).to receive(:call).and_return(false, { user: "alice" })
+    expect(request("PUT").first).to eq(403)
+  end
+
   it "drops a stream that was not opened in time, without another request" do
     stub_const("#{described_class}::RESERVATION_TIMEOUT", 0.05)
     options[:on_disconnect] = ->(context) { (@gone ||= []) << context }

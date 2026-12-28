@@ -56,6 +56,16 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive).to eq("close" => [4409, "Subscriber for dup already exists"])
     end
 
+    it "takes an id again once its operation has ended, whatever ended it" do
+      socket = acknowledged
+      subscribe(socket, "1", "{ ping }")
+      expect(Array.new(2) { socket.receive["type"] }).to eq(%w[next complete])
+      subscribe(socket, "1", "{ nope }")
+      expect(socket.receive["type"]).to eq("error")
+      subscribe(socket, "1", "{ ping }")
+      expect(Array.new(2) { socket.receive["type"] }).to eq(%w[next complete])
+    end
+
     it "closes with 4400 when the payload has no query string, or the id is empty or not text" do
       [["1", { variables: {} }], ["", { query: "{ ping }" }], [1, { query: "{ ping }" }]].each do |id, payload|
         socket = acknowledged
@@ -253,6 +263,8 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       settle(socket)
       trigger("7-stop", "stop")
       expect(socket.receive).to eq("id" => "1", "type" => "complete")
+      subscribe(socket, "1", "{ ping }")
+      expect(socket.receive["type"]).to eq("next")
     end
 
     it "deletes the subscriptions of a closed connection" do
