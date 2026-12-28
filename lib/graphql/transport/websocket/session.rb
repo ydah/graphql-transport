@@ -74,7 +74,7 @@ module GraphQL
           Connections.forget(@config, self)
           release_operations
           close(1000, "Normal Closure")
-          wait_for_writer
+          @writer.wait # which drop_unresponsive_client ends when a peer that stopped reading blocks it
         ensure
           @barrier.stop
           Stats.delete(self)
@@ -269,13 +269,6 @@ module GraphQL
           sleep CLOSE_TIMEOUT
           @writer.stop # it may hold the stream's write lock
           @socket.close(code, reason)
-        end
-
-        # The outbox only has the close frame left to write, but a peer that stopped reading could block it forever.
-        def wait_for_writer
-          Async::Task.current.with_timeout(5) { @writer.wait }
-        rescue Async::TimeoutError
-          nil
         end
 
         def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
