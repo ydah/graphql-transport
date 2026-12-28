@@ -72,8 +72,9 @@ RSpec.describe GraphQL::Transport::Broker::Remote, :async do
 
     it "does not wait any longer once the first attempt to connect has failed" do
       broker = broker("no server")
+      allow(broker).to receive(:sleep) { Thread::Queue.new.pop }
       expect(seconds { broker.subscribe("topic") { nil } }).to be < 4
-      expect(broker.log.first(2)).to eq(%i[connect disconnect])
+      expect(broker.log).to eq(%i[connect disconnect])
     end
 
     it "does not wait in a fiber that would stop the whole thread" do
@@ -87,6 +88,17 @@ RSpec.describe GraphQL::Transport::Broker::Remote, :async do
       expect(seconds { blocking.resume }).to be < 4
       expect(received.pop).to eq("x")
     end
+  end
+
+  it "asks the server for an answer before it uses a connection that was idle for a second", async: false do
+    broker = broker()
+    broker.define_singleton_method(:publish) { |payload| exclusively(-> { log << payload }) { nil } }
+    broker.define_singleton_method(:check_publisher) { log << :check }
+    [100, 100.5, 101.5, 102].each do |time|
+      allow(Process).to receive(:clock_gettime).and_return(time)
+      broker.publish(time)
+    end
+    expect(broker.log).to eq([100, 100.5, :check, 101.5, 102])
   end
 
   it "receives again after #close when somebody subscribes" do
