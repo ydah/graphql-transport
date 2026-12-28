@@ -44,9 +44,18 @@ RSpec.describe GraphQL::Transport::WebSocket::Outbox, :async do
     )
   end
 
-  it "writes no more than a batch at once" do
-    sizes = run(*Array.new(8) { "x" * 5000 }).map(&:size)
-    expect(sizes).to eq([4, 4, 1])
+  # A batch ends with the message that fills its 16 KiB.
+  { 5000 => [4, 4, 1], 4096 => [4, 4, 1], 5461 => [4, 4, 1] }.each do |bytes, sizes|
+    it "writes no more than a batch at once when messages have #{bytes} bytes" do
+      expect(run(*Array.new(8) { "x" * bytes }).map(&:size)).to eq(sizes)
+    end
+  end
+
+  it "writes only the close frame when the connection is closed with messages waiting" do
+    outbox.push("late")
+    outbox.close(1000, "done")
+    Async { outbox.run { nil } }.wait
+    expect(network.writes.map { |data| frames(data) }).to eq([[[8, (+"\x03\xE8done").b]]])
   end
 
   it "writes the pong for a ping without waiting for a message" do

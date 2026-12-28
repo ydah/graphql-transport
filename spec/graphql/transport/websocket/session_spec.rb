@@ -205,16 +205,38 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive).to eq("close" => [4500, "Internal server error"])
     end
 
-    it "1013 when the outbox overflows" do
+    it "1013 when more than max_outbox messages wait, which are not sent" do
       socket = acknowledged(max_outbox: 2)
-      subscribe_post(socket, "1", "8.2-1013", "post { id }")
+      subscribe_post(socket, "1", "8.2-1013", "post { title }")
       settle(socket)
-      def socket.drain = sleep(0.1)
-      10.times { trigger("8.2-1013", "flood") }
-      messages = [socket.receive]
-      messages << socket.receive until messages.last.key?("close")
-      expect(messages.last).to eq("close" => [1013, "Try again later"])
-      expect(messages.size).to be_between(2, 5)
+      network = Thread::Queue.new
+      socket.define_singleton_method(:drain) { network.pop }
+      trigger("8.2-1013", "taken by the network")
+      expect(socket.receive["type"]).to eq("next")
+      2.times { trigger("8.2-1013", "waits") }
+      expect(GraphQL::Transport.stats).to include(operations: 1, max_outbox_size: 2)
+      trigger("8.2-1013", "too much")
+      network.close
+      expect(socket.receive).to eq("close" => [1013, "Try again later"])
+    end
+
+    it "1000 when the client leaves, without a complete for what it had subscribed to" do
+      socket = acknowledged
+      subscribe_post(socket, "1", "8.2-1000")
+      settle(socket)
+      socket.disconnect
+      expect(socket.receive).to eq("close" => [1000, "Normal Closure"])
+    end
+
+    it "1001 when the server stops while on_connect runs, after which nothing runs any more" do
+      socket = start(on_connect: ->(*) { sleep(0.05) && {} })
+      socket.send_json(type: "connection_init")
+      Async::Task.current.yield
+      GraphQL::Transport::Stats.sessions.each(&:shut_down)
+      expect(socket.receive).to eq("close" => [1001, "Going away"])
+      subscribe(socket, "1", "{ slow(seconds: 0) }")
+      socket.disconnect
+      expect { sessions.last.last.wait }.not_to(change { TestApp::QueryType.slow_finished })
     end
 
     it "cuts a reason that a close frame cannot hold" do
@@ -295,6 +317,15 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.receive.dig("payload", "data", "postUpdated", "post", "viewer")).to eq("renamed")
     end
 
+    it "checks for the first time after revalidate_every" do
+      calls = Thread::Queue.new
+      options = { on_revalidate: ->(context) { calls << context } }
+      settle(acknowledged(revalidate_every: 60, **options))
+      expect(calls).to be_empty
+      acknowledged(revalidate_every: 0.05, **options)
+      expect(calls.pop(timeout: 5)).to eq({ user: "alice" })
+    end
+
     it "does not start another check while one is still running, and keeps answering meanwhile" do
       calls = 0
       on_revalidate = lambda do |_context|
@@ -323,20 +354,24 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     end
 
     it "answers an operation type outside allowed_operations with an error" do
-      socket = acknowledged(allowed_operations: %i[subscription])
-      subscribe(socket, "1", "{ ping }")
-      expect(socket.receive).to eq("id" => "1", "type" => "error",
-                                   "payload" => [{ "message" => "query operations are not allowed" }])
+      [%i[subscription], %i[mutation subscription]].each do |allowed|
+        socket = acknowledged(allowed_operations: allowed)
+        subscribe(socket, "1", "{ ping }")
+        expect(socket.receive).to eq("id" => "1", "type" => "error",
+                                     "payload" => [{ "message" => "query operations are not allowed" }])
+      end
     end
   end
 
   describe "closing handshake" do
-    it "keeps reading until the client answers the close frame" do
-      socket = start
+    it "keeps reading until the client answers the close frame, but does nothing more" do
+      connects = 0
+      socket = start(on_connect: ->(*) { connects += 1 })
       subscribe(socket, "1", "{ ping }")
       expect(socket.receive).to eq("close" => [4401, "Unauthorized"])
       socket.send_json(type: "connection_init")
       expect(socket.silent?).to be(true)
+      expect(connects).to eq(0)
       expect(socket.closed?).to be(false)
     end
 
@@ -347,6 +382,51 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       socket.receive
       sessions.last.last.wait
       expect(socket.dropped_with).to eq([4401, "Unauthorized"])
+    end
+
+    it "drops it although the network takes nothing any more, which holds the lock of the stream" do
+      stub_const("#{described_class}::CLOSE_TIMEOUT", 0.1)
+      socket = acknowledged
+      lock = Thread::Mutex.new
+      socket.define_singleton_method(:drain) { lock.synchronize { sleep } }
+      socket.define_singleton_method(:close) { |*reason| lock.synchronize { super(*reason) } }
+      socket.send_json(type: "ping")
+      socket.receive
+      socket.send_json(type: "connection_init")
+      Async::Task.current.with_timeout(4) { sessions.last.last.wait }
+      expect(socket.dropped_with).to eq([4429, "Too many initialisation requests"])
+    end
+
+    it "stops the operations before it waits for the broker to release the subscriptions" do
+      unsubscribed = Thread::Queue.new
+      finished = false
+      broker = GraphQL::Transport::Broker::Memory.new
+      allow(broker).to receive(:unsubscribe).and_wrap_original do |original, channel|
+        original.call(channel)
+        unsubscribed.close
+        Async::Task.current.yield
+      end
+      query = Class.new(GraphQL::Schema::Object) do
+        graphql_name "Query"
+        field :until_unsubscribed, GraphQL::Types::Boolean
+      end
+      query.define_method(:until_unsubscribed) do
+        unsubscribed.pop
+        finished = true
+      end
+      schema = Class.new(GraphQL::Schema) do
+        query query
+        subscription TestApp::SubscriptionType
+        use GraphQL::Transport::Subscriptions, broker: broker
+      end
+      socket = acknowledged(schema: schema)
+      subscribe(socket, "1", "{ untilUnsubscribed }")
+      subscribe_post(socket, "2", "1")
+      settle(socket)
+      socket.disconnect
+      sessions.last.last.wait
+      expect([unsubscribed.closed?, finished]).to eq([true, false])
+      expect(socket.receive).to eq("close" => [1000, "Normal Closure"]) # and nothing about the operations
     end
   end
 
@@ -371,8 +451,7 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     sleep 0.01
     Fiber.scheduler.raise(fiber, IOError.new("stream closed in another thread"))
     expect { task.wait }.not_to raise_error
-    sleep 0.2
-    expect(counts.call).to eq(before)
+    expect { Async::Task.current.with_timeout(5) { sleep 0.01 until counts.call == before } }.not_to raise_error
   end
 
   describe "§8.5 keepalive" do
@@ -389,27 +468,52 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.dropped_with).to eq([4408, "Pong timeout"])
     end
 
-    it "keeps a client that answers pings but takes long to read what is queued" do
-      socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
-      subscribe_post(socket, "1", "8.5-slow", "post { id }")
-      settle(socket)
-      def socket.drain = sleep(0.02)
-      30.times { trigger("8.5-slow", "flood") }
-      events = 0
-      while events < 30
-        message = socket.receive
-        message["type"] == "ping" ? socket.send_json(type: "pong") : events += 1
-        expect(message).not_to have_key("close")
+    # Before the write of the ping returns, so that no pause of the machine can come between the two.
+    def answer_pings(socket)
+      socket.define_singleton_method(:write) do |text|
+        super(text)
+        send_json(type: "pong") if text == '{"type":"ping"}'
       end
+    end
+
+    it "sends the ping ahead of what is queued, so that a client that takes long to read it can answer" do
+      socket = acknowledged(keepalive: 0.05, pong_timeout: 0)
+      subscribe_post(socket, "1", "8.5-slow", "post { id }")
+      Async::Task.current.yield until TestApp::Schema.subscriptions.topic_count == 1
+      network = Thread::Queue.new
+      socket.define_singleton_method(:drain) { network.pop }
+      4.times { trigger("8.5-slow", "flood") }
+      sleep 0.06
+      network.close
+      types = []
+      types << socket.receive["type"] until types.count("next") == 4
+      expect(types).to include("ping")
     end
 
     it "keeps the connection while the client answers with pong" do
       socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
-      2.times do
+      answer_pings(socket)
+      3.times { expect(socket.receive).to eq("type" => "ping") }
+    end
+
+    { "after the pong was due" => 0.1, "after the last one when no pong is expected" => 0 }.each do |label, timeout|
+      it "pings again #{label}, once the interval is over" do
+        socket = acknowledged(keepalive: 0.2, pong_timeout: timeout)
+        answer_pings(socket)
         expect(socket.receive).to eq("type" => "ping")
-        socket.send_json(type: "pong")
+        pinged_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        expect(socket.receive).to eq("type" => "ping")
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - pinged_at).to be >= 0.18 + timeout
       end
-      expect(socket.receive).to eq("type" => "ping")
+    end
+
+    it "goes on when a timer was due already before the network had taken a ping" do
+      calls = 0
+      socket = acknowledged(keepalive: 0.05, pong_timeout: 0, revalidate_every: 0.1,
+                            on_revalidate: ->(_context) { calls += 1 })
+      def socket.drain = sleep(0.2)
+      3.times { expect(socket.receive).to eq("type" => "ping") }
+      expect(calls).to be_positive
     end
   end
 

@@ -13,11 +13,22 @@ RSpec.describe GraphQL::Transport::WebSocket::Connection do
   end
 
   def text(size, finished: true) = Protocol::WebSocket::TextFrame.new(finished, "x" * size)
+  def close(code, reason) = Protocol::WebSocket::CloseFrame.new.tap { |frame| frame.pack(code, reason) }
   def continuation(size, finished: true) = Protocol::WebSocket::ContinuationFrame.new(finished, "x" * size)
 
   it "reads a message of exactly max_message_bytes, whole or fragmented" do
-    socket = connection(text(200), text(150, finished: false), continuation(50))
-    expect([socket.read, socket.read].map { |message| message.buffer.bytesize }).to eq([200, 200])
+    socket = connection(text(200), text(150, finished: false), continuation(50), text(199, finished: false),
+                        continuation(0))
+    expect(Array.new(3) { socket.read.buffer.bytesize }).to eq([200, 200, 199])
+  end
+
+  it "takes the control frames between the fragments of a message, however large, into no account" do
+    ping = Protocol::WebSocket::PingFrame.new(true, "x" * 125)
+    socket = connection(text(100, finished: false), ping, continuation(0), text(100, finished: false),
+                        close(1001, "bye"), max_message_bytes: 101)
+    socket.define_singleton_method(:receive_ping) { |_ping| nil } # the pong would go where the next frame is read
+    expect(socket.read.buffer.bytesize).to eq(100)
+    expect { socket.read }.to raise_error(Protocol::WebSocket::ClosedError, "bye")
   end
 
   it "refuses a larger message without reading it into memory, and still reads what follows" do
@@ -26,9 +37,10 @@ RSpec.describe GraphQL::Transport::WebSocket::Connection do
     expect(socket.read.buffer).to eq("xxxxx")
   end
 
-  it "refuses fragments that add up to a larger message" do
-    socket = connection(text(150, finished: false), continuation(51, finished: false))
+  it "refuses fragments that add up to a larger message, and still reads what follows" do
+    socket = connection(text(150, finished: false), continuation(51), text(5))
     expect { socket.read }.to raise_error(GraphQL::Transport::WebSocket::Message::Invalid)
+    expect(socket.read.buffer).to eq("xxxxx")
   end
 
   it "takes a connection that ends within a frame, or was closed meanwhile, for a disconnect" do
@@ -42,6 +54,49 @@ RSpec.describe GraphQL::Transport::WebSocket::Connection do
     stream = Protocol::HTTP::Body::Stream.new(Protocol::HTTP1::Body::Remainder.new(closed))
     socket = described_class.new(stream, "graphql-transport-ws", max_message_bytes: 200)
     expect { socket.read }.to raise_error(EOFError)
+  end
+
+  it "passes on any other mistake of the code below it" do
+    [-> { nil.upcase }, -> { "".readpartial(1) }].each do |mistake|
+      stream = double(close: nil, flush: nil, write: nil)
+      allow(stream).to receive(:read) { mistake.call }
+      socket = described_class.new(stream, "graphql-transport-ws", max_message_bytes: 200)
+      expect { socket.read }.to raise_error(NoMethodError)
+    end
+  end
+
+  it "waits until the network took what was written, or is gone", :async do
+    network = Class.new do
+      attr_reader :asked
+
+      def initialize(closed: false)
+        @closed = closed
+        @asked = 0
+      end
+
+      def output = self
+      def ready? = (@asked += 1) && !@taken
+      def closed? = @closed
+      def take = @taken = true
+    end
+    drained = lambda do |stream|
+      Async { described_class.new(stream, "graphql-transport-ws", max_message_bytes: 200).drain }
+    end
+
+    slow = network.new
+    draining = drained.call(slow)
+    sleep 0.03
+    expect(draining).to be_running
+    slow.take
+    draining.wait
+
+    fast = network.new
+    draining = drained.call(fast)
+    fast.take
+    draining.wait
+    expect(fast.asked).to eq(1)
+
+    drained.call(network.new(closed: true)).wait
   end
 
   it "refuses an endless run of empty fragments" do

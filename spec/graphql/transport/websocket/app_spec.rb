@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require "async/http/endpoint"
+require "async/websocket/client"
+require "falcon"
+
 RSpec.describe GraphQL::Transport::WebSocket::App do
   def call(origin: nil, allowed_origins: ["https://app.example"])
     env = Rack::MockRequest.env_for("/graphql", "HTTP_ORIGIN" => origin)
@@ -43,5 +47,69 @@ RSpec.describe GraphQL::Transport::WebSocket::App do
   it "rejects unknown options" do
     expect { described_class.new(schema: TestApp::Schema, allowed_origins: :any, keep_alive: 1) }
       .to raise_error(ArgumentError, /keep_alive/)
+  end
+
+  describe "in Falcon", :async do
+    let(:options) { {} }
+
+    # Yields the client's side of a WebSocket.
+    def connect(protocols: ["graphql-transport-ws"], headers: {}, &)
+      bound = IO::Endpoint.tcp("127.0.0.1", 0).bound
+      url = "http://127.0.0.1:#{bound.sockets.first.local_address.ip_port}/graphql"
+      app = described_class.new(schema: TestApp::Schema, allowed_origins: :any, **options)
+      server = Falcon::Server.new(Falcon::Server.rack_middleware(app), Async::HTTP::Endpoint.parse(url, bound))
+      running = Async { server.run }
+      Async::WebSocket::Client.connect(Async::HTTP::Endpoint.parse(url), protocols: protocols, headers: headers, &)
+    ensure
+      running&.stop
+      bound&.close
+    end
+
+    def send_json(socket, message)
+      Protocol::WebSocket::TextMessage.generate(message).send(socket)
+      socket.flush
+    end
+
+    def receive(socket) = JSON.parse(socket.read.buffer)
+
+    def closing(socket)
+      expect { loop { socket.read or break } }.to raise_error(Protocol::WebSocket::ClosedError) do |error|
+        yield [error.code, error.message]
+      end
+    end
+
+    it "runs a session, whose on_connect gets the request, until the client leaves" do
+      options[:on_connect] = ->(payload, request) { { user: [payload["user"], request.get_header("HTTP_X_FROM")] } }
+      gone = Thread::Queue.new
+      options[:on_disconnect] = ->(context) { gone << context }
+      connect(headers: { "x-from" => "proxy" }) do |socket|
+        expect(socket.protocol).to eq("graphql-transport-ws")
+        send_json(socket, { type: "connection_init", payload: { user: "alice" } })
+        expect(receive(socket)).to eq("type" => "connection_ack")
+        send_json(socket, { id: "1", type: "subscribe", payload: { query: "{ viewer }" } })
+        expect(receive(socket)).to include("payload" => { "data" => { "viewer" => '["alice", "proxy"]' } })
+      end
+      expect(gone.pop(timeout: 5)).to eq({ user: %w[alice proxy] })
+    end
+
+    it "closes a client without the subprotocol with 4406" do
+      [[], ["graphql-ws"]].each do |protocols|
+        connect(protocols: protocols) do |socket|
+          expect(socket.protocol).to be_nil
+          closing(socket) { |close| expect(close).to eq([4406, "Subprotocol not acceptable"]) }
+        end
+      end
+    end
+
+    it "closes the sessions with 1001 before Rails reloads the code" do
+      reloader = Class.new(ActiveSupport::Reloader)
+      stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))
+      connect do |socket|
+        send_json(socket, { type: "ping" })
+        expect(receive(socket)).to eq("type" => "pong")
+        reloader.reload!
+        closing(socket) { |close| expect(close).to eq([1001, "Going away"]) }
+      end
+    end
   end
 end
