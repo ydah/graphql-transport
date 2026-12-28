@@ -332,7 +332,7 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     opaque = Class.new { def self.name = "Post" }.new
     [opaque, { post: opaque }, [1, { "a" => [opaque] }], Struct.new(:id).new(1)].each do |object|
       expect { schema.subscriptions.trigger(:post_updated, { id: "1" }, object) }
-        .to raise_error(GraphQL::Error, /cannot send .+ to subscribers: it has neither a GlobalID nor a JSON form/)
+        .to raise_error(GraphQL::Error, /cannot send .+: it has neither a GlobalID nor a JSON form. Pass its/)
     end
     fine = { "title" => "#<text>", at: Time.now, list: [nil, 1.5, :symbol] }
     expect { schema.subscriptions.trigger(:post_updated, { id: "1" }, fine) }.not_to raise_error
