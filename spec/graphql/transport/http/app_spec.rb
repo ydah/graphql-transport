@@ -79,6 +79,23 @@ RSpec.describe GraphQL::Transport::HTTP::App do
     expect(app.call(Rack::MockRequest.env_for("/", method: "PUT")).first).to eq(405)
   end
 
+  it "does not read more of a body that is too large than it takes to tell" do
+    input = StringIO.new("x" * 100)
+    env = Rack::MockRequest.env_for("/", method: "POST", input: input, "CONTENT_TYPE" => "application/json")
+    expect(app(max_message_bytes: 10).call(env).first).to eq(413)
+    expect(input.pos).to eq(11)
+  end
+
+  it "answers an operation type outside allowed_operations with an error, and asks for a POST only for a mutation" do
+    answers = [
+      post({ query: 'mutation { echo(text: "a") }' }, allowed_operations: %i[query]),
+      get({ query: "subscription { greeted { greeting } }" }),
+      post({ query: "{ ping }" }, allowed_operations: %i[mutation])
+    ]
+    expect(answers.map { |response| [response.first, json(response).dig("errors", 0, "message")] })
+      .to eq(%w[mutation subscription query].map { |type| [200, "#{type} operations are not allowed"] })
+  end
+
   it "answers a body that the client cut off with 400" do
     [EOFError, Errno::ECONNRESET, Protocol::HTTP::RemoteError].each do |error|
       input = StringIO.new

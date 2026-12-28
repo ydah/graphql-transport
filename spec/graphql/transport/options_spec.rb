@@ -31,6 +31,11 @@ RSpec.describe GraphQL::Transport::Options do
     end
   end
 
+  it "names no more than the start of a long value" do
+    expect { build(apps[2], schema: "x" * 1000) }
+      .to raise_error(ArgumentError, "schema must be a GraphQL::Schema class, got \"#{"x" * 199}")
+  end
+
   it "refuses numbers that are texts, as from an environment variable, and lets those be nil that may be" do
     names = %i[connection_init_timeout keepalive pong_timeout max_operations_per_connection max_outbox]
     names.product(["25", nil]) do |name, value|
@@ -54,7 +59,9 @@ RSpec.describe GraphQL::Transport::Options do
       expect { build(apps[2], on_connect: on_connect) }
         .to raise_error(ArgumentError, /\Aon_connect must be callable with the payload and the request/)
     end
-    [->(*) { {} }, ->(_a, _b = 1) { {} }, proc { {} }, fixed, fixed.method(:call)].each do |on_connect|
+    [->(*) { {} }, ->(_a, _b = 1) { {} }, ->(_a, _b, _c = 1) { {} }, proc {
+      {}
+    }, fixed, fixed.method(:call)].each do |on_connect|
       expect(build(apps[2], on_connect: on_connect)).to respond_to(:call)
     end
     expect { build(apps[0], revalidate_every: 5, on_revalidate: -> {}) }

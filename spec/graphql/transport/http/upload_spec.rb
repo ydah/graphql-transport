@@ -60,12 +60,14 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
   def map(value) = part("map", JSON.generate(value))
 
   it "puts the files in place of the nulls that the map names, and deletes them afterwards" do
-    places = { "0" => ["variables.file", "variables.input.files.2"], "1" => ["variables.input.files.0"] }
+    places = { "0" => ["variables.file", "variables.input.files.1", "variables.input.files.2"],
+               "1" => ["variables.input.files.0"] }
     status, body = request(app, operations({ file: nil, input: { files: [nil, nil, nil] } }), map(places),
                            part("0", "one", filename: "é.txt", type: "text/plain"),
                            part("1", "two", filename: "b", type: "image/png"), headers: preflight)
     expect([status, JSON.parse(body)])
-      .to eq([200, { "data" => { "add" => ["é.txt text/plain one", "b image/png two", "é.txt text/plain one"] } }])
+      .to eq([200, { "data" => { "add" => ["é.txt text/plain one", "b image/png two",
+                                           *(["é.txt text/plain one"] * 2)] } }])
     expect(seen.first.to_h.keys).to eq(%i[io filename content_type])
     expect(seen.map(&:io)).to all(be_closed)
   end
@@ -124,6 +126,24 @@ RSpec.describe "uploads to GraphQL::Transport::HTTP::App" do
     expect(request(app(max_upload_bytes: 20_000), *parts, headers: { "CONTENT_LENGTH" => nil, **preflight }).first)
       .to eq(200)
     expect(request(app(max_upload_bytes: 20_000, max_message_bytes: 50), *parts, headers: preflight).first).to eq(413)
+  end
+
+  it "takes a request that has exactly the size of its limits" do
+    texts = [JSON.generate({ query: document, variables: { file: nil } }), JSON.generate({ "0" => ["variables.file"] })]
+    parts = [part("operations", texts[0]), part("map", texts[1]), part("0", "x", filename: "a")]
+    size = "#{parts.join}--X--\r\n".bytesize
+    { max_upload_bytes: size, max_message_bytes: texts.sum(&:bytesize) }.each do |name, limit|
+      statuses = [limit, limit - 1].map { |bytes| request(app(name => bytes), *parts, headers: preflight).first }
+      expect(statuses).to eq([200, 413]), name.to_s
+    end
+  end
+
+  it "does not read a request that says that it is too large" do
+    input = StringIO.new("x" * 100)
+    env = Rack::MockRequest.env_for("/", method: "POST", input: input, **preflight, "CONTENT_LENGTH" => "10001",
+                                         "CONTENT_TYPE" => "multipart/form-data; boundary=X")
+    expect(app.call(env).first).to eq(413)
+    expect(input.pos).to eq(0)
   end
 
   it "answers a malformed request with 400" do
