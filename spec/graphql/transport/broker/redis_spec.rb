@@ -27,6 +27,18 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     end
   end
 
+  # The commands that a client sends, except those of a connection that subscribes.
+  def recording(commands)
+    Module.new do
+      define_method(:call) do |command, config, &block|
+        commands << command.first
+        super(command, config, &block)
+      end
+    end
+  end
+
+  def connections(name = client_name) = admin.call("CLIENT", "LIST").scan(" name=#{name} ").size
+
   # Kills only this spec's subscriber connection, found by its client name and the pubsub flag.
   def kill_subscriber_connection
     line = admin.call("CLIENT", "LIST").lines.find do |l|
@@ -67,8 +79,81 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     expect(received.pop(timeout: 0.3)).to be_nil
   end
 
+  it "closes its connections" do
+    broker = described_class.new(url: url, id: client_name)
+    broker.subscribe(channel) { nil }
+    broker.publish(channel, "x")
+    wait_until { connections == 2 }
+    broker.close
+    wait_until { connections.zero? }
+  end
+
+  it "publishes from a fiber that cannot wait for the one that is publishing, on a connection that it closes" do
+    subscriber.subscribe(channel) { |payload| received << payload }
+    broker = described_class.new(url: url, id: "#{client_name}-publisher")
+    first = Async { broker.publish(channel, "1") }
+    Fiber.new(blocking: true) { broker.publish(channel, "2") }.resume
+    first.wait
+    expect(Array.new(2) { received.pop(timeout: 2) }).to contain_exactly("1", "2")
+    wait_until { connections("#{client_name}-publisher") == 1 }
+  ensure
+    broker&.close
+  end
+
+  it "asks whether the connection still works only when it has not published for a while" do
+    commands = []
+    broker = described_class.new(url: url, middlewares: [recording(commands)])
+    3.times { broker.publish(channel, "x") }
+    expect(commands).to eq(%w[PUBLISH] * 3)
+    stub_const("GraphQL::Transport::Broker::Remote::IDLE", 0)
+    broker.publish(channel, "x")
+    expect(commands.last(2)).to eq(%w[PING PUBLISH])
+  ensure
+    broker&.close
+  end
+
+  it "delivers a message that comes before the answer to its question whether the connection still works" do
+    stub_const("GraphQL::Transport::Broker::Remote::HEARTBEAT", 0.05)
+    text = ->(*parts) { parts.map { |part| "$#{part.bytesize}\r\n#{part}\r\n" }.join }
+    server = TCPServer.new("127.0.0.1", 0)
+    redis = Thread.new do
+      client = server.accept
+      while (line = client.gets)
+        case line.chomp
+        when "SUBSCRIBE" then client.write("*3\r\n", text.call("subscribe", channel), ":1\r\n")
+        when "PING" then client.write("*3\r\n", text.call("message", channel, "x"), "*2\r\n", text.call("pong", ""))
+        end
+      end
+    end
+    broker = described_class.new(url: "redis://127.0.0.1:#{server.addr[1]}", protocol: 2)
+    broker.subscribe(channel) { |payload| received << payload }
+    expect(received.pop(timeout: 5)).to eq("x")
+  ensure
+    broker&.close
+    redis&.join
+    server&.close
+  end
+
+  it "connects again although nobody is subscribed at the moment" do
+    events = []
+    ActiveSupport::Notifications.subscribed(->(*, payload) { events << payload[:event] }, "broker.graphql_transport") do
+      subscriber.subscribe(channel) { nil }
+      subscriber.unsubscribe(channel)
+      admin.call("CLIENT", "KILL", "ID", admin.call("CLIENT", "LIST")[/^id=(\d+) .* name=#{client_name} /, 1])
+      wait_until { events.size == 2 }
+    end
+    expect(events).to eq(%i[disconnect reconnect])
+    subscriber.subscribe(channel) { |payload| received << payload }
+    wait_until { subscribers == 1 }
+    publisher.publish(channel, "after reconnect")
+    expect(received.pop(timeout: 2)).to eq("after reconnect")
+  end
+
   it "reconnects after the connection drops and subscribes to its channels again" do
     other = "#{channel}:other"
+    left = "#{channel}:left"
+    subscriber.subscribe(left) { nil }
+    subscriber.unsubscribe(left)
     subscriber.subscribe(channel) { |payload| received << payload }
     subscriber.subscribe(other) { |payload| received << "other:#{payload}" }
     wait_until { subscribers == 1 && subscribers(other) == 1 }
@@ -77,6 +162,7 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     wait_until { subscribers.zero? }
     wait_until { subscribers == 1 && subscribers(other) == 1 }
 
+    expect(subscribers(left)).to eq(0)
     publisher.publish(channel, "after reconnect")
     publisher.publish(other, "too")
     expect([received.pop(timeout: 2), received.pop(timeout: 2)]).to eq(["after reconnect", "other:too"])
