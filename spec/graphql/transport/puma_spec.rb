@@ -113,20 +113,22 @@ RSpec.describe "Puma" do
     end
   end
 
-  it "tells the application at the end of the process about the clients that are still connected" do
+  it "shuts down the connections that are still open at the end of the process, which does not wait for more" do
+    stub_const("GraphQL::Transport::Reactor::STOP_TIMEOUT", 60)
     reader, writer = IO.pipe
     env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"subscription { greeted { greeting } }"}',
                                          "CONTENT_TYPE" => "application/json", "HTTP_ACCEPT" => "text/event-stream",
                                          "rack.hijack?" => true)
     pid = fork do
-      app = GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: :any,
-                                             on_connect: ->(*) { { user: "alice" } },
-                                             on_disconnect: ->(context) { writer.write(context[:user]) })
+      ActiveSupport::Notifications.subscribe("disconnect.graphql_transport") do |*, payload|
+        writer.write(payload[:reason])
+      end
       app.call(env)
     end
     writer.close
-    expect(reader.read).to eq("alice")
+    expect(reader.wait_readable(20)&.read).to eq("the server is stopping or reloading its code")
   ensure
+    Process.kill(:KILL, pid)
     Process.wait(pid)
   end
 
