@@ -37,4 +37,18 @@ RSpec.describe "GraphQL::Transport.stats", :async do
     end
     expect(stats).to eq(idle)
   end
+
+  it "counts the topics of every schema" do
+    schemas = Array.new(2) do
+      Class.new(GraphQL::Schema) do
+        query TestApp::QueryType
+        subscription TestApp::SubscriptionType
+        use GraphQL::Transport::Subscriptions
+      end
+    end
+    sockets = schemas.map { |schema| acknowledged(schema: schema) }
+    sockets.each { |socket| subscribe_post(socket, "1", "of-its-own") }
+    settle(*sockets)
+    expect(stats).to include(topics: 2)
+  end
 end

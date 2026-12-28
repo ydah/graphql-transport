@@ -26,8 +26,44 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
       "connect.graphql_transport" => { transport: :websocket, accepted: true },
       "operation.graphql_transport" => { operation_name: nil, operation_type: "subscription", errors: 0 },
       "deliver.graphql_transport" => { topic: ":postUpdated:id:instrumented", count: 1, failed: 0 },
-      "disconnect.graphql_transport" => hash_including(transport: :websocket, code: nil, duration: a_kind_of(Float))
+      "disconnect.graphql_transport" => { transport: :websocket, code: nil, duration: be_between(0, 60) }
     )
+  end
+
+  describe "the code of a disconnect" do
+    def code
+      events = capture do
+        yield
+        sessions.last.last.wait
+      end
+      events.last.last[:code]
+    end
+
+    it "is the one with which the server closed first" do
+      first = code do
+        socket = start
+        subscribe(socket, "1", "{ ping }")
+        socket.receive
+        GraphQL::Transport::Stats.sessions.each(&:shut_down)
+        socket.disconnect
+      end
+      expect(first).to eq(4401)
+    end
+
+    it "tells of a client that took nothing" do
+      dead = code { acknowledged(keepalive: 0.05, pong_timeout: 0.05).define_singleton_method(:drain) { sleep } }
+      expect(dead).to eq(4408)
+    end
+  end
+
+  it "does without ActiveSupport::Notifications" do
+    hide_const("ActiveSupport::Notifications")
+    socket = acknowledged
+    subscribe(socket, "1", "{ ping }")
+    expect(socket.receive["payload"]).to eq({ "data" => { "ping" => "pong" } })
+    socket.disconnect
+    sessions.last.last.wait
+    expect(GraphQL::Transport.stats[:connections]).to eq(0)
   end
 
   it "publishes one event for the operations of a batch" do
@@ -69,7 +105,8 @@ RSpec.describe GraphQL::Transport::Instrumentation, :async do
     def connections(&) = capture(&).select { |name, _| name.start_with?("connect.", "disconnect.") }
 
     connected = ["connect.graphql_transport", { transport: :sse, accepted: true }]
-    disconnected = ["disconnect.graphql_transport", { transport: :sse, duration: Float, reason: nil }]
+    duration = ->(seconds) { seconds.between?(0, 60) }
+    disconnected = ["disconnect.graphql_transport", { transport: :sse, duration: duration, reason: nil }]
 
     it "publishes connect and one disconnect for a request" do
       events = connections do

@@ -23,12 +23,68 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
   end
 
+  def delivered(&)
+    events = []
+    ActiveSupport::Notifications.subscribed(->(*, payload) { events << payload }, "deliver.graphql_transport", &)
+    events.map { |event| event.slice(:count, :failed) }
+  end
+
   it "completes every subscriber of a broadcast that ends without a last value" do
     sockets = Array.new(3) { acknowledged }
     sockets.each { |socket| subscribe_post(socket, "1", "stop-all", "post { title }") }
     settle(*sockets)
-    trigger("stop-all", "stop")
+    expect(delivered { trigger("stop-all", "stop") }).to eq([{ count: 0, failed: 0 }])
     expect(sockets.map(&:receive)).to all(eq("id" => "1", "type" => "complete"))
+  end
+
+  it "goes on with the others of a broadcast when one of them leaves" do
+    sockets = Array.new(3) { acknowledged }
+    sockets.each { |socket| subscribe_post(socket, "1", "one-leaves", "post { title }") }
+    settle(*sockets)
+    sockets.first.send_json(id: "1", type: "complete")
+    settle(sockets.first)
+    expect(delivered { trigger("one-leaves", "x") }).to eq([{ count: 2, failed: 0 }])
+    expect(sockets.drop(1).map { |socket| socket.receive["type"] }).to eq(%w[next next])
+    expect(sockets.first).to be_silent
+  end
+
+  it "sends nothing for an update that the subscription skips" do
+    skips = Class.new(TestApp::PostUpdated) do
+      graphql_name "SkippingPostUpdated"
+      self.updates = 0
+      define_method(:update) { |id:| object["title"] == "skip" ? :no_update : super(id: id) }
+    end
+    root = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Subscription"
+      field :post_updated, subscription: skips
+    end
+    schema = Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      subscription root
+      use GraphQL::Transport::Subscriptions
+    end
+    socket = acknowledged(schema: schema)
+    subscribe_post(socket, "1", "1", "post { title }")
+    settle(socket)
+    counts = delivered do
+      %w[skip x].each { |title| schema.subscriptions.trigger(:post_updated, { id: "1" }, { "title" => title }) }
+    end
+    expect(counts).to eq([{ count: 0, failed: 0 }, { count: 1, failed: 0 }])
+    expect(socket.receive.dig("payload", "data", "postUpdated", "post", "title")).to eq("x")
+  end
+
+  it "delivers a result that the application made" do
+    socket = acknowledged
+    subscribe_post(socket, "1", "made", "post { title }")
+    settle(socket)
+    id = nil
+    allow(TestApp::Schema.subscriptions).to receive(:read_subscription).and_wrap_original do |read, given|
+      read.call(id = given)
+    end
+    trigger("made", "x")
+    socket.receive
+    TestApp::Schema.subscriptions.deliver(id, { "data" => { "a" => 1 } })
+    expect(socket.receive).to eq("id" => "1", "type" => "next", "payload" => { "data" => { "a" => 1 } })
   end
 
   it "delivers to every subscriber, in order, although the task that triggers is stopped" do
@@ -112,6 +168,21 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     it "runs one by one by default" do
       deliver(schema_with)
       expect(counts.max).to eq(1)
+    end
+
+    it "leaves no update running behind when it gives up an event, which the next one would overtake" do
+      schema = schema_with(concurrency: 2, shared_dataloader: true)
+      sockets = Array.new(2) { |i| acknowledged(schema: schema).tap { |socket| subscribe_post(socket, i.to_s, "1") } }
+      settle(*sockets)
+      made = 0
+      allow(schema.dataloader_class).to receive(:new).and_wrap_original do |make, *args|
+        raise "no dataloader" if (made += 1) == 1
+
+        make.call(*args)
+      end
+      expect(Console).to receive(:error).with(anything, /Handler for .* failed/, anything)
+      schema.subscriptions.trigger(:post_updated, { id: "1" }, { "id" => "1", "title" => "x" })
+      expect(sockets).to all(be_silent)
     end
 
     it "refuses less than 1" do
@@ -224,7 +295,8 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     allow(TestApp::Schema.subscriptions.broker).to receive(:publish).and_raise("no server")
     trigger("in-transaction", "x")
     expect(Console).to receive(:error).with(anything, an_object_having_attributes(message: "no server"))
-    expect(ActiveSupport.error_reporter).to receive(:report).with(an_instance_of(RuntimeError), any_args)
+    expect(ActiveSupport.error_reporter).to receive(:report).with(an_instance_of(RuntimeError),
+                                                                  handled: true, severity: :error)
     commit.call
     record.define_singleton_method(:after_all_transactions_commit) { |&block| block.call } # as without a transaction
     expect { trigger("in-transaction", "x") }.to raise_error("no server")
