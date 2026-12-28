@@ -383,6 +383,13 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     end
   end
 
+  it "makes the results of a time slice in one go" do
+    stub_const("GraphQL::Transport::Subscriptions::TIME_SLICE", Process.clock_gettime(Process::CLOCK_MONOTONIC))
+    sockets = Array.new(20) { |i| acknowledged(user: "u#{i}").tap { |socket| subscribe_post(socket, "1", "many") } }
+    settle(*sockets)
+    expect { trigger("many", "first") && sockets.first.receive }.to change { TestApp::PostUpdated.updates }.by(20)
+  end
+
   it "sends results while the other subscribers' are still being made, with events in order" do
     stub_const("GraphQL::Transport::Subscriptions::TIME_SLICE", 0)
     sockets = Array.new(20) { |i| acknowledged(user: "u#{i}").tap { |socket| subscribe_post(socket, "1", "many") } }
