@@ -22,6 +22,28 @@ RSpec.describe "Puma" do
 
   def wait_until = Timeout.timeout(5) { sleep 0.01 until yield }
 
+  # Runs the block and returns the threads in which the events of ActiveSupport::Notifications happened.
+  def threads_of(pattern, &)
+    threads = []
+    ActiveSupport::Notifications.subscribed(->(*) { threads << Thread.current }, pattern, &)
+    threads.uniq
+  end
+
+  it "runs everything of its connections in one thread, although events come from another" do
+    subscription = 'subscription { postUpdated(id: "thread") { post { title } } }'
+    received = Thread::Queue.new
+    threads = threads_of(/\A(connect|deliver)\.graphql_transport\z/) do
+      client = Thread.new { post(subscription) { |response| response.read_body { |chunk| received << chunk } } }
+      wait_until { GraphQL::Transport.stats[:operations] == 1 }
+      TestApp::Schema.subscriptions.trigger(:post_updated, { id: "thread" }, { "id" => "thread", "title" => "x" })
+      received.pop(timeout: 5)
+      GraphQL::Transport::Reactor.run { GraphQL::Transport::Stats.sessions.each(&:shut_down) }
+      client.join
+      wait_until { GraphQL::Transport.stats[:connections].zero? }
+    end
+    expect(threads.map(&:name)).to eq(["graphql-transport"])
+  end
+
   it "serves more subscribers than it has threads, and events come from any thread" do
     subscription = 'subscription { postUpdated(id: "puma") { post { title } } }'
     received = Thread::Queue.new
@@ -59,6 +81,8 @@ RSpec.describe "Puma" do
       expect { call("rack.hijack?" => true, "puma.socket" => Object.new) }.to raise_error(/cannot use the TLS of Puma/)
       stub_const("Puma::Const::VERSION", "6.0.2")
       expect { call("rack.hijack?" => true) }.to raise_error(GraphQL::Error, /needs Puma 6.1 or later, got 6.0.2/)
+      stub_const("Puma::Const::VERSION", "6.1.0")
+      expect { call("rack.hijack?" => true, "puma.socket" => Object.new) }.to raise_error(/cannot use the TLS of Puma/)
     end
   end
 
@@ -80,12 +104,30 @@ RSpec.describe "Puma" do
 
     it "warns once under falcon serve, unless the application chose the broker" do
       memory = GraphQL::Transport::Broker::Memory
-      expect(Console).to receive(:warn).with(anything, /starts a process for every CPU/).once
+      alone = memory.new(default: true)
+      expect(Console).to receive(:warn).with(alone, /starts a process for every CPU/).once
       memory.new(default: true).subscribe("in a server of one process") { nil }
       stub_const("Async::Container", Module.new)
       memory.new.subscribe("chosen") { nil }
-      memory.new(default: true).then { |broker| 2.times { |i| broker.subscribe(i.to_s) { nil } } }
+      2.times { |i| alone.subscribe(i.to_s) { nil } }
     end
+  end
+
+  it "tells the application at the end of the process about the clients that are still connected" do
+    reader, writer = IO.pipe
+    env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"subscription { greeted { greeting } }"}',
+                                         "CONTENT_TYPE" => "application/json", "HTTP_ACCEPT" => "text/event-stream",
+                                         "rack.hijack?" => true)
+    pid = fork do
+      app = GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: :any,
+                                             on_connect: ->(*) { { user: "alice" } },
+                                             on_disconnect: ->(context) { writer.write(context[:user]) })
+      app.call(env)
+    end
+    writer.close
+    expect(reader.read).to eq("alice")
+  ensure
+    Process.wait(pid)
   end
 
   it "closes a stream whose client left before the headers" do
