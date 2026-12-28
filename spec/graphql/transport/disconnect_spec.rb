@@ -120,12 +120,14 @@ RSpec.describe "on_disconnect", :async do
     end
 
     it "does not hold up who closes the response, or calls it for others" do
-      waits = ->(context) { sleep(0.05) && gone.push(context) }
+      release = Thread::Queue.new
+      gone = Thread::Queue.new
+      waits = ->(context) { release.pop(timeout: 10) || gone.push(context) }
       bodies = Array.new(3) { app(on_disconnect: waits).call(env("POST", input: '{"query":"{ ping }"}')).last }
       bodies.each(&:close)
       expect(gone).to be_empty
-      sleep 0.08
-      expect(gone.size).to eq(3)
+      release.close
+      expect(Array.new(3) { gone.pop(timeout: 10) }).to eq([{ user: "alice" }] * 3)
     end
 
     it "may wait although the server stops the task that closes the response" do
