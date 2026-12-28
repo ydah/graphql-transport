@@ -414,6 +414,12 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       sessions.last.last.wait
     end
 
+    it "leaves nothing running that waits for CLOSE_TIMEOUT once the client has gone", async: false do
+      stub_const("#{described_class}::CLOSE_TIMEOUT", 60)
+      server = Thread.new { Sync { acknowledged.disconnect } }
+      expect(server.join(10)).to be(server)
+    end
+
     it "stops the operations before it waits for the broker to release the subscriptions" do
       unsubscribed = Thread::Queue.new
       finished = false

@@ -39,6 +39,11 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
 
   after { (@body || open).close }
 
+  it "does not keep the reactor running once its streams have ended", async: false do
+    process = Thread.new { Sync { open.close } }
+    expect(process.join(10)).to be(process)
+  end
+
   it "carries the events of every operation, also those from before the stream opened" do
     expect(operate("q", "{ viewer }").first).to eq(202)
     body = open
