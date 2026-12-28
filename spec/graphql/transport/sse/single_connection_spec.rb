@@ -47,6 +47,22 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     expect(Array.new(5) { body.read })
       .to eq([next_event("q", { viewer: "alice" }), complete("q"), ":\n\n", updated("s", "final"), complete("s")])
     expect(topics).to eq(0)
+    expect(operate("s", "{ viewer }").first).to eq(202)
+  end
+
+  it "carries the first result of a subscription that returns one, and an empty one of a query" do
+    body = open
+    operate("s", "subscription { greeted { greeting } }")
+    operate("q", "{ viewer @skip(if: true) }")
+    expect(Array.new(4) { body.read })
+      .to eq([":\n\n", next_event("s", { greeted: { greeting: "hello" } }), next_event("q", {}), complete("q")])
+  end
+
+  it "answers a reservation with a token of 256 random bits, which opens the stream" do
+    status, _, body = request("PUT")
+    expect([status, body]).to match([201, [/\A[\w-]{43}\z/]])
+    status, headers, @body = request("GET", "/graphql?token=#{body.first}")
+    expect([status, headers["content-type"]]).to eq([200, "text/event-stream; charset=utf-8"])
   end
 
   it "ends an operation silently when the client stops it" do
@@ -140,11 +156,12 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
       expect(topics).to eq(0)
     end
 
-    it "lets the client stop the operation" do
+    it "lets the client stop the operation, which then does not run" do
       open
-      operation = Async { operate("s", subscription) }
-      expect(stop("s")).to eq(200)
-      operation.wait
+      operations = [subscription, "{ slow(seconds: 0) }"].map.with_index do |query, i|
+        Async { operate(i.to_s, query) }.tap { expect(stop(i.to_s)).to eq(200) }
+      end
+      expect { operations.each(&:wait) }.not_to(change { TestApp::QueryType.slow_finished })
       expect(topics).to eq(0)
     end
   end
@@ -185,6 +202,13 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
     closing = Async { @body.close }
     closing.stop
     sleep 0.15
+    expect(topics).to eq(0)
+  end
+
+  it "ends every operation when the stream is closed outside of the reactor" do
+    open
+    %w[1 2].each { |id| operate(id, subscription) }
+    Thread.new { @body.close }.join
     expect(topics).to eq(0)
   end
 

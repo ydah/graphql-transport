@@ -110,6 +110,35 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
       body.close
     end
 
+    it "sends the comment also when on_revalidate takes longer than keepalive" do
+      slow = ->(_context) { sleep 0.1 }
+      body = post({ query: subscription }, keepalive: 0.05, revalidate_every: 0.01, on_revalidate: slow).last
+      sleep 0.01
+      expect(body.read).to eq(":\n\n")
+      body.close
+    end
+
+    it "does not wait longer than keepalive" do
+      body = post({ query: subscription }, keepalive: 0.01).last
+      seconds = Async::Clock.measure { 5.times { body.read } }
+      expect(seconds).to be < 4
+      body.close
+    end
+
+    it "asks on_revalidate once per revalidate_every, and not after the end" do
+      calls = 0
+      options = { on_revalidate: ->(_context) { calls += 1 }, revalidate_every: 0.1 }
+      body = post({ query: subscription }, keepalive: 0.25, **options).last
+      expect(body.read).to eq(":\n\n")
+      expect(calls).to be <= 2
+      trigger("final")
+      expect(Array.new(2) { body.read }).to eq([updated("final"), complete])
+      calls = 0
+      sleep 0.11
+      expect([body.read, calls]).to eq([nil, 0])
+      body.close
+    end
+
     it "does not send what waits on a completed response after access was revoked" do
       body = post({ query: subscription }, revalidate_every: 0.01, on_revalidate: ->(_context) { false }).last
       trigger("final")

@@ -36,9 +36,12 @@ RSpec.describe GraphQL::Transport::Shutdown do
     expect(told).to contain_exactly("first", "second")
   end
 
+  let(:reloader) { Class.new(ActiveSupport::Reloader) }
+
+  def stub_rails = stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))
+
   it "tells the open sessions before Rails reloads the code" do
-    reloader = Class.new(ActiveSupport::Reloader)
-    stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))
+    stub_rails
     Sync do
       open = double
       allow(open).to receive(:shut_down) { told << "open" }
@@ -58,5 +61,36 @@ RSpec.describe GraphQL::Transport::Shutdown do
       session("b", until_told: false)
     end
     expect(told).to be_empty
+  end
+
+  it "tells the sessions of Puma in the thread that serves them, although a request reloads the code" do
+    stub_rails
+    shutdown
+    hide_const("Rails")
+    reactor = GraphQL::Transport::Reactor
+    told = Thread::Queue.new
+    open = double
+    allow(open).to receive(:shut_down) { told << reactor.current? }
+    reactor.call { shutdown.add(open) }
+    reloader.reload!
+    expect(told.pop(timeout: 5)).to be(true)
+  ensure
+    reactor.call { shutdown.delete(open) }
+  end
+
+  it "aborts the subscriptions and the reserved streams of Server-Sent Events", :async do
+    stub_rails
+    app = GraphQL::Transport::SSE::App.new(schema: TestApp::Schema, allowed_origins: :any, single_connection: true)
+    hide_const("Rails")
+    request = lambda do |method, path = "/"|
+      app.call(Rack::MockRequest.env_for(path, method: method, "CONTENT_TYPE" => "application/json",
+                                               input: '{"query":"subscription { greeted { greeting } }"}',
+                                               "HTTP_ACCEPT" => "text/event-stream")).last
+    end
+    bodies = [request.call("POST"), request.call("GET", "/?token=#{request.call("PUT").first}")]
+    reloader.reload!
+    bodies.each do |body|
+      expect { 3.times { body.read } }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted, /reloading its code/)
+    end
   end
 end
