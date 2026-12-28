@@ -93,4 +93,36 @@ RSpec.describe GraphQL::Transport::Shutdown do
       expect { 3.times { body.read } }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted, /reloading its code/)
     end
   end
+
+  it "aborts a subscription that calls write_subscription itself, which runs in a fiber of GraphQL::Dataloader" do
+    stub_rails
+    ticks = Class.new(GraphQL::Schema::Subscription) do
+      graphql_name "Ticks"
+      field :position, Integer, hash_key: :position
+      define_method(:subscribe) do
+        write_subscription
+        { position: 0 }
+      end
+    end
+    subscriptions = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Subscription"
+      field :ticks, subscription: ticks
+    end
+    schema = Class.new(TestApp::Schema) do
+      subscription subscriptions
+      use GraphQL::Dataloader
+    end
+    app = GraphQL::Transport::SSE::App.new(schema: schema, allowed_origins: :any)
+    hide_const("Rails")
+    env = Rack::MockRequest.env_for("/", method: "POST", input: '{"query":"subscription { ticks { position } }"}',
+                                         "CONTENT_TYPE" => "application/json", "HTTP_ACCEPT" => "text/event-stream")
+    Sync do
+      body = app.call(env).last
+      expect(body.read).to include('{"position":0}')
+      reloader.reload!
+      expect { body.read }.to raise_error(GraphQL::Transport::SSE::Stream::Aborted, /reloading its code/)
+    ensure
+      body&.close
+    end
+  end
 end

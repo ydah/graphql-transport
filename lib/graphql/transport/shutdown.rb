@@ -18,8 +18,6 @@ module GraphQL
       end
 
       def add(session)
-        return unless Async::Task.current?
-
         @in_reactor = Reactor.current?
         shut_down_before_reload if @reloader
         @sessions[session] = true
