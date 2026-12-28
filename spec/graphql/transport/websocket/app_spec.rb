@@ -101,6 +101,26 @@ RSpec.describe GraphQL::Transport::WebSocket::App do
       end
     end
 
+    it "sends a close frame also when the server does not wait until the broker has released the subscriptions" do
+      requests = Thread::Queue.new
+      options[:on_connect] = ->(*) { {}.tap { requests << Async::Task.current } }
+      released = Thread::Queue.new
+      broker = GraphQL::Transport::Broker::Memory.new
+      broker.define_singleton_method(:unsubscribe) { |_channel| released.pop }
+      options[:schema] = Class.new(TestApp::Schema) { use GraphQL::Transport::Subscriptions, broker: broker }
+      connect do |socket|
+        send_json(socket, { type: "connection_init" })
+        send_json(socket, { id: "1", type: "subscribe", payload: { query: "subscription { greeted { greeting } }" } })
+        expect(Array.new(2) { receive(socket)["type"] }).to eq(%w[connection_ack next])
+        request = requests.pop
+        2.times { request.stop }
+        expect(Async::Task.current.with_timeout(5) { socket.read }).to be_nil
+        expect(socket).to be_closed
+      ensure
+        released.close
+      end
+    end
+
     it "closes the sessions with 1001 before Rails reloads the code" do
       reloader = Class.new(ActiveSupport::Reloader)
       stub_const("Rails", Struct.new(:application).new(Struct.new(:reloader).new(reloader)))

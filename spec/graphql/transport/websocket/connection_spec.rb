@@ -24,11 +24,15 @@ RSpec.describe GraphQL::Transport::WebSocket::Connection do
 
   it "takes the control frames between the fragments of a message, however large, into no account" do
     ping = Protocol::WebSocket::PingFrame.new(true, "x" * 125)
-    socket = connection(text(100, finished: false), ping, continuation(0), text(100, finished: false),
-                        close(1001, "bye"), max_message_bytes: 101)
-    socket.define_singleton_method(:receive_ping) { |_ping| nil } # the pong would go where the next frame is read
-    expect(socket.read.buffer.bytesize).to eq(100)
-    expect { socket.read }.to raise_error(Protocol::WebSocket::ClosedError, "bye")
+    sockets = [1000, 1001].map do |code|
+      socket = connection(text(100, finished: false), ping, continuation(0), text(100, finished: false),
+                          close(code, "bye"), max_message_bytes: 101)
+      socket.define_singleton_method(:receive_ping) { |_ping| nil } # the pong would go where the next frame is read
+      expect(socket.read.buffer.bytesize).to eq(100)
+      socket
+    end
+    expect(sockets.first.read).to be_nil
+    expect { sockets.last.read }.to raise_error(Protocol::WebSocket::ClosedError, "bye")
   end
 
   it "refuses a larger message without reading it into memory, and still reads what follows" do
