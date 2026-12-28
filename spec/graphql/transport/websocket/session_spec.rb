@@ -242,11 +242,13 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect { sessions.last.last.wait }.not_to(change { TestApp::QueryType.slow_finished })
     end
 
-    it "cuts a reason that a close frame cannot hold" do
-      socket = acknowledged
-      2.times { subscribe(socket, "a#{"é" * 100}", "{ slow(seconds: 1) }") }
-      code, reason = socket.receive["close"]
-      expect([code, reason]).to eq([4409, "Subscriber for a#{"é" * 53}"])
+    # After the text and these ids, the 123 bytes that a close frame can hold end within a character and after one.
+    %w[a aa].each do |id|
+      it "cuts a reason that a close frame cannot hold, with the id #{id}ééé..." do
+        socket = acknowledged
+        2.times { subscribe(socket, "#{id}#{"é" * 100}", "{ slow(seconds: 1) }") }
+        expect(socket.receive["close"]).to eq([4409, "Subscriber for #{id}#{"é" * 53}"])
+      end
     end
   end
 
@@ -477,10 +479,12 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     end
 
     it "drops a client that takes no data for as long as a ping and its pong may take" do
+      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       socket = acknowledged(keepalive: 0.1, pong_timeout: 0.1)
       def socket.drain = sleep
       sessions.last.last.wait
       expect(socket.dropped_with).to eq([4408, "Pong timeout"])
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).to be >= 0.1 + 0.2 # the interval, and this time
     end
 
     # Before the write of the ping returns, so that no pause of the machine can come between the two. Returns the times

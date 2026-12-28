@@ -41,6 +41,12 @@ RSpec.describe GraphQL::Transport::WebSocket::Connection do
     expect(socket.read.buffer).to eq("xxxxx")
   end
 
+  # A control frame has at most 125 bytes. The framer would notice that this one continues nothing.
+  it "refuses a frame larger than a control frame and the limit before it reads what the frame is" do
+    expect { connection(continuation(126), max_message_bytes: 100).read }
+      .to raise_error(GraphQL::Transport::WebSocket::Message::Invalid, "Message exceeds 100 bytes")
+  end
+
   it "refuses fragments that add up to a larger message, and still reads what follows" do
     socket = connection(text(150, finished: false), continuation(51), text(5))
     expect { socket.read }.to raise_error(GraphQL::Transport::WebSocket::Message::Invalid)
