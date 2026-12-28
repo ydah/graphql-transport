@@ -229,10 +229,13 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     end
 
     it "1001 when the server stops while on_connect runs, after which nothing runs any more" do
-      socket = start(on_connect: ->(*) { sleep(0.05) && {} })
+      connecting = Thread::Queue.new
+      stopped = Thread::Queue.new
+      socket = start(on_connect: ->(*) { (connecting << true) && stopped.pop && {} })
       socket.send_json(type: "connection_init")
-      Async::Task.current.yield
+      connecting.pop
       GraphQL::Transport::Stats.sessions.each(&:shut_down)
+      stopped << true
       expect(socket.receive).to eq("close" => [1001, "Going away"])
       subscribe(socket, "1", "{ slow(seconds: 0) }")
       socket.disconnect
@@ -397,6 +400,18 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.dropped_with).to eq([4429, "Too many initialisation requests"])
     end
 
+    it "ends within CLOSE_TIMEOUT also when the client left while the network takes nothing" do
+      stub_const("#{described_class}::CLOSE_TIMEOUT", 0.1)
+      gone = Thread::Queue.new
+      socket = acknowledged(on_disconnect: ->(context) { gone << context })
+      socket.define_singleton_method(:drain) { sleep }
+      socket.send_json(type: "ping")
+      socket.receive
+      socket.disconnect
+      expect(gone.pop(timeout: 4)).to be_a(Hash)
+      sessions.last.last.wait
+    end
+
     it "stops the operations before it waits for the broker to release the subscriptions" do
       unsubscribed = Thread::Queue.new
       finished = false
@@ -468,12 +483,16 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
       expect(socket.dropped_with).to eq([4408, "Pong timeout"])
     end
 
-    # Before the write of the ping returns, so that no pause of the machine can come between the two.
+    # Before the write of the ping returns, so that no pause of the machine can come between the two. Returns the times
+    # of the pings.
     def answer_pings(socket)
+      times = []
       socket.define_singleton_method(:write) do |text|
+        times << Process.clock_gettime(Process::CLOCK_MONOTONIC) if text == '{"type":"ping"}'
         super(text)
         send_json(type: "pong") if text == '{"type":"ping"}'
       end
+      times
     end
 
     it "sends the ping ahead of what is queued, so that a client that takes long to read it can answer" do
@@ -499,11 +518,9 @@ RSpec.describe GraphQL::Transport::WebSocket::Session, :async do
     { "after the pong was due" => 0.1, "after the last one when no pong is expected" => 0 }.each do |label, timeout|
       it "pings again #{label}, once the interval is over" do
         socket = acknowledged(keepalive: 0.2, pong_timeout: timeout)
-        answer_pings(socket)
-        expect(socket.receive).to eq("type" => "ping")
-        pinged_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        expect(socket.receive).to eq("type" => "ping")
-        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - pinged_at).to be >= 0.18 + timeout
+        times = answer_pings(socket)
+        2.times { expect(socket.receive).to eq("type" => "ping") }
+        expect(times[1] - times[0]).to be >= 0.2 + timeout
       end
     end
 
