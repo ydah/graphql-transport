@@ -51,8 +51,9 @@ def wait_for_port(port, timeout: 30)
   end
 end
 
-desc "Run the graphql-ws and graphql-sse conformance tests against Falcon and Puma (needs Node, Redis and PostgreSQL)"
+desc "Run the graphql-ws and graphql-sse conformance tests (needs Node, Redis and PostgreSQL; SERVERS=Falcon,Puma)"
 task :conformance do
+  servers = ENV.fetch("SERVERS", "Falcon,Puma").split(",")
   redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379")
   postgres_url = ENV.fetch("POSTGRES_URL", "postgresql:///graphql_transport_test")
   [
@@ -61,9 +62,9 @@ task :conformance do
     ["Redis broker across 2 processes", { "BROKER_URL" => redis_url }, 2, "multiprocess"],
     ["PostgreSQL broker across 2 processes", { "BROKER_URL" => postgres_url }, 2, "multiprocess"],
     ["server shutdown", {}, 1, "shutdown"]
-  ].product(%w[Falcon Puma]).each_with_index do |((label, env, count, dir), server), index|
+  ].product(servers).each_with_index do |((label, env, count, dir), server), index|
     puts "== conformance: #{label} on #{server}"
-    log = "tmp/conformance-#{index}.log"
+    log = "tmp/conformance-#{server}-#{index}.log"
     with_server(server, env: env, count: count, log: log) do |url, pid|
       sh(env.merge("GRAPHQL_TRANSPORT_URL" => url, "SERVER_PID" => pid.to_s, "SERVER_LOG" => log),
          "node", "--test", "--test-force-exit", "test/conformance/#{dir}/*.test.mjs")
