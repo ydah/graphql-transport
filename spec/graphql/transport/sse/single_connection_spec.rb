@@ -85,11 +85,14 @@ RSpec.describe GraphQL::Transport::SSE::SingleConnection, :async do
   end
 
   it "refuses a second reader, an operation id in use, and a request without one or without a query" do
-    expect(request("PUT").first).to eq(201)
-    open
-    operate("s", subscription)
-    expect([request("GET", "/graphql?token=#{token}"), operate("s", "{ viewer }"), operate(nil, "{ viewer }"),
-            operate("", "{ viewer }"), operate("q", nil), request("DELETE", "/graphql?token=#{token}")].map(&:first))
+    status, _, body = request("PUT")
+    expect(status).to eq(201)
+    token = body.first
+    @body = request("GET", "/graphql?token=#{token}").last
+    operate("s", subscription, token: token)
+    expect([request("GET", "/graphql?token=#{token}"), operate("s", "{ viewer }", token: token),
+            operate(nil, "{ viewer }", token: token), operate("", "{ viewer }", token: token),
+            operate("q", nil, token: token), request("DELETE", "/graphql?token=#{token}")].map(&:first))
       .to eq([409, 409, 400, 400, 400, 400])
     trigger("still open")
     expect(Array.new(2) { @body.read }).to eq([":\n\n", updated("s", "still open")])
