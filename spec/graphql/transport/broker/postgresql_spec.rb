@@ -19,6 +19,10 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
                       "AND state = 'idle'", [name]).column_values(0)
   end
 
+  def connections(name = application_name)
+    admin.exec_params("SELECT COUNT(*) FROM pg_stat_activity WHERE application_name = $1", [name]).getvalue(0, 0).to_i
+  end
+
   def wait_until(timeout: 15)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
     until yield
@@ -141,6 +145,37 @@ RSpec.describe GraphQL::Transport::Broker::PostgreSQL, :async do
     Process.wait(fork { Sync { broker.publish(topic, "child") } })
     expect(Process.last_status).to be_success
     expect { publisher.publish(channel, "parent again") }.not_to raise_error
+  end
+
+  it "publishes from a fiber that cannot wait for the one that is publishing, on a connection that it closes" do
+    listen
+    first = Async { publisher.publish(channel, "from a task") }
+    Fiber.new(blocking: true) { publisher.publish(channel, "from a blocking fiber") }.resume
+    first.wait
+    expect(Array.new(2) { received.pop(timeout: 2) }).to contain_exactly("from a task", "from a blocking fiber")
+    wait_until { connections("#{application_name}-publisher") == 1 }
+  end
+
+  it "closes its connections" do
+    listen
+    subscriber.publish(channel, "x")
+    expect(connections).to eq(2)
+    subscriber.close
+    wait_until { connections.zero? }
+  end
+
+  it "gives up connecting to a server that does not answer, after a time that the URL can set" do
+    stub_const("GraphQL::Transport::Broker::Remote::TIMEOUT", 2)
+    silent = TCPServer.new("127.0.0.1", 0)
+    address = "postgresql://127.0.0.1:#{silent.addr[1]}/x"
+    own_time, default = ["#{address}?connect_timeout=60", address].map do |url|
+      Async { described_class.new(url: url).publish(channel, "x") }
+    end
+    expect { Async::Task.current.with_timeout(20) { default.wait } }.to raise_error(PG::ConnectionBad, /timeout/)
+    expect(own_time).to be_running
+  ensure
+    own_time&.stop
+    silent&.close
   end
 
   it "accepts the largest event NOTIFY takes and refuses a larger one" do
