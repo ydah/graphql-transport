@@ -429,6 +429,41 @@ RSpec.describe GraphQL::Transport::Subscriptions, :async do
     expect(broker.handlers).to be_empty
   end
 
+  # graphql-ruby keeps the events that it writes itself, but not these.
+  it "forgets the topics of subscriptions that call write_subscription themselves, alone or next to another one" do
+    ticks = Class.new(GraphQL::Schema::Subscription) do
+      graphql_name "Ticks"
+      field :position, Integer, hash_key: :position
+      define_method(:subscribe) do
+        write_subscription
+        { position: 0 }
+      end
+    end
+    root = Class.new(TestApp::SubscriptionType) do
+      graphql_name "Subscription"
+      field :ticks, subscription: ticks
+    end
+    schema = Class.new(GraphQL::Schema) do
+      query TestApp::QueryType
+      subscription root
+      use GraphQL::Transport::Subscriptions
+      # Without the rule that a subscription has a single root field.
+      define_singleton_method(:static_validator) do
+        rules = GraphQL::StaticValidation::ALL_RULES.reject { |rule| rule.name.include?("SubscriptionRoot") }
+        GraphQL::StaticValidation::Validator.new(schema: self, rules: rules)
+      end
+    end
+    { "ticks { position }" => 1, "ticks { position } greeted { greeting }" => 2 }.each do |fields, topics|
+      socket = acknowledged(schema: schema)
+      subscribe(socket, "1", "subscription { #{fields} }")
+      expect(socket.receive.dig("payload", "data", "ticks")).to eq("position" => 0)
+      expect(schema.subscriptions.topic_count).to eq(topics)
+      socket.disconnect
+      sessions.last.last.wait
+      expect(schema.subscriptions.topic_count).to eq(0), fields
+    end
+  end
+
   it "keeps no subscription that is written while the disconnected client's others are deleted" do
     # A broker on the network takes time.
     broker = Class.new(GraphQL::Transport::Broker::Memory) { def unsubscribe(channel) = super.tap { sleep 0.1 } }.new

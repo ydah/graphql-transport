@@ -67,6 +67,7 @@
 - A WebSocket that breaks off within a frame, or while the server is writing, no longer logs a `NoMethodError`
 - A request whose body the client cut off, or sent in damaged chunks, is answered with 400. It raised an error, which the server logged
 - The first `trigger` after the server or a firewall closed the idle connection of the Redis or PostgreSQL broker raised an error and lost the event
+- The process kept the topic of a subscription that calls `write_subscription` itself after the client had left, so its memory and the channels of the broker only grew
 - The server logged a warning with a backtrace for every SSE response that it cut off, so one per client whenever it stopped or Rails reloaded code
 - A broker whose connection died without a sign, as when the server's host disappears, received no more events. It now asks the server after 15 seconds without an event, and reconnects when no answer comes
 - A WebSocket client whose connection was reset, for example because its process died, logged a warning with a backtrace. So did one that the server dropped because it did not answer

@@ -57,6 +57,7 @@ module GraphQL
         return unless transport[:session].bind_subscription(transport[:operation_id], subscription_id)
 
         @queries[subscription_id] = query
+        (query.context.namespace(:graphql_transport)[:events] ||= []).concat(events)
         events.each { |event| add_event(event) }
       end
 
@@ -91,7 +92,7 @@ module GraphQL
         query = @queries.delete(subscription_id) or return
         transport = query.context[:transport]
         transport[:session].unbind_subscription(transport[:operation_id], subscription_id)
-        query.context.namespace(:subscriptions)[:events].each { |event| remove_event(event) }
+        query.context.namespace(:graphql_transport)[:events].each { |event| remove_event(event) }
       end
 
       private
