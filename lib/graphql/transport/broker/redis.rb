@@ -8,9 +8,20 @@ module GraphQL
     module Broker
       # Redis Pub/Sub, with one Redis channel per topic.
       class Redis < Remote
-        def initialize(url: nil, **)
+        # In a blocking fiber of a thread with a scheduler, Socket.tcp of Ruby 3.4 can wait forever for a pipe to close.
+        module ConnectInThread
+          def connect(_config)
+            Thread.new do
+              Thread.current.report_on_exception = false # as #value raises it
+              super
+            end.value
+          end
+        end
+        private_constant :ConnectInThread
+
+        def initialize(url: nil, middlewares: nil, **)
           super()
-          @config = RedisClient.config(url: url, **)
+          @config = RedisClient.config(url: url, middlewares: [ConnectInThread, *middlewares], **)
           @publisher = @config.new_client
           @send_lock = Thread::Mutex.new
           @pubsub = nil

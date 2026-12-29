@@ -100,6 +100,26 @@ RSpec.describe GraphQL::Transport::Broker::Redis, :async do
     broker&.close
   end
 
+  # Ruby 3.4 waited forever within the first tens of these connections. GraphQL::Dataloader has such fibers.
+  it "connects in fibers that cannot wait for others", async: false do
+    process = Thread.new do
+      Sync do
+        100.times do
+          broker = described_class.new(url: url)
+          Fiber.new(blocking: true) { broker.publish(channel, "x") }.resume
+          broker.close
+        end
+      end
+    end
+    expect(process.join(60)).to be(process)
+  end
+
+  it "raises in such a fiber when it cannot connect" do
+    broker = described_class.new(url: "redis://localhost:1")
+    publish = -> { Fiber.new(blocking: true) { broker.publish(channel, "x") }.resume }
+    expect { expect(&publish).to raise_error(RedisClient::CannotConnectError) }.not_to output.to_stderr
+  end
+
   it "asks whether the connection still works only when it has not published for a while" do
     commands = []
     broker = described_class.new(url: url, middlewares: [recording(commands)])

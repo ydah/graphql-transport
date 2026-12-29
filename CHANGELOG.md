@@ -51,6 +51,7 @@
 
 ### Fixed
 
+- On Ruby 3.4, a server process with the Redis broker could stop forever when a mutation called `trigger` and the broker had to connect for it, as for the first event
 - With `single_connection: true`, a stream stayed open without a client, and `on_disconnect` was not called, when the server stopped the request that reserved it
 - In development with Rails 8.2, a request over SSE and a request that reloads the code could wait for each other forever
 - In development with Rails 8.2, a change of the code no longer blocks every request for as long as a client has a subscription open. Rails now waits for all requests in progress before it reloads, and a subscription is one of them, so the connections close before that
