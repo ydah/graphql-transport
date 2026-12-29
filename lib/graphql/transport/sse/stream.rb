@@ -14,6 +14,8 @@ module GraphQL
         # Falcon cuts the connection for any exception, but logs a warning with a backtrace unless its task was stopped.
         class Aborted < Async::Stop; end
 
+        ACCEPT = "text/event-stream"
+        CONTENT_TYPE = "text/event-stream; charset=utf-8"
         KEEPALIVE = ":\n\n"
         COMPLETE = "event: complete\ndata: \n\n"
 
@@ -75,7 +77,7 @@ module GraphQL
             revalidate if due?(@revalidate_at)
             event = pop_until([keepalive_at, @revalidate_at].compact.min)
             return event if event || @events.closed?
-            return KEEPALIVE if due?(keepalive_at)
+            return self.class::KEEPALIVE if due?(keepalive_at)
           end
         end
 
@@ -146,7 +148,7 @@ module GraphQL
         def complete
           return if @events.closed?
 
-          @events << COMPLETE
+          @events << self.class::COMPLETE
           @events.close
           Stats.delete(self)
         end

@@ -5,6 +5,7 @@
 - WebSockets and SSE work in Puma 6.1 and later. All connections of a process share one thread of this gem, so they do not take Puma's own
 - `broker.graphql_transport` tells when a process loses its connection to Redis or PostgreSQL, with the `error`, and for how long it received no events, with the `duration` of `event: :reconnect`
 - `GraphQL::Transport::SSE::App`, GraphQL over Server-Sent Events in the distinct connections mode of the graphql-sse protocol, and with `single_connection: true` in its single connection mode
+- `GraphQL::Transport::SSE::App` also speaks the multipart subscription protocol, so that `HttpLink` of Apollo Client runs subscriptions without another package
 - `GraphQL::Transport::HTTP::App`, GraphQL over HTTP for queries and mutations, and with `max_upload_bytes:` for file uploads
 - `max_batch_size:` of `GraphQL::Transport::HTTP::App` accepts several operations in one request, as Apollo Client's `BatchHttpLink` sends them
 - A batch can have files, in the form of the GraphQL multipart request specification

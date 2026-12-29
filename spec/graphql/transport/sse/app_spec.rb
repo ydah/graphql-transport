@@ -52,6 +52,47 @@ RSpec.describe GraphQL::Transport::SSE::App, :async do
     body.close
   end
 
+  describe "the multipart subscription protocol" do
+    let(:accept) { "multipart/mixed;boundary=graphql;subscriptionSpec=1.0,application/graphql-response+json" }
+
+    def part(data) = "\r\ncontent-type: application/json\r\n\r\n#{JSON.generate(data)}\r\n--graphql"
+    def multipart(query, **) = post({ query: query }, { "HTTP_ACCEPT" => accept }, **)
+
+    it "sends each result with the boundary behind it, so that a client need not wait for the next" do
+      status, headers, body = multipart(subscription)
+      expect([status, headers["content-type"]]).to eq([200, 'multipart/mixed;boundary="graphql";subscriptionSpec=1.0'])
+      updates = %w[first second].map do |title|
+        { payload: { data: { postUpdated: { post: { title: title, viewer: "alice" } } } } }
+      end
+      trigger("first")
+      expect(body.read).to eq("\r\n--graphql#{part(updates.first)}")
+      trigger("second")
+      expect(body.read).to eq(part(updates.last))
+      body.close
+      expect(handlers).to be_empty
+    end
+
+    it "ends with the closing boundary" do
+      expect(multipart("{ viewer }").last.each.to_a.join)
+        .to eq("\r\n--graphql#{part({ payload: { data: { viewer: "alice" } } })}--\r\n")
+    end
+
+    it "sends an empty object whenever nothing happened for keepalive seconds" do
+      body = multipart(subscription, keepalive: 0.01).last
+      expect([body.read, body.read]).to eq(["\r\n--graphql#{part({})}", part({})])
+      body.close
+    end
+
+    it "is spoken only with clients that name it and not text/event-stream" do
+      types = ['multipart/mixed; subscriptionSpec="1.0"', "multipart/mixed;subscriptionSpec=1.0,text/event-stream",
+               "multipart/mixed;deferSpec=20220824,application/json", "multipart/mixed"].map do |value|
+        status, headers, = post({ query: "{ ping }" }, { "HTTP_ACCEPT" => value })
+        [status, headers["content-type"][/\A[^;]+/]]
+      end
+      expect(types).to eq([[200, "multipart/mixed"], [200, "text/event-stream"], *[[406, "text/plain"]] * 2])
+    end
+  end
+
   describe "a query" do
     it "streams the result and then complete" do
       status, headers, body = post({ query: "query Q($s: Float!) { viewer slow(seconds: $s) }", variables: { s: 0 } })

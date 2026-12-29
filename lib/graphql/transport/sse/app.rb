@@ -6,10 +6,9 @@ require "rack"
 module GraphQL
   module Transport
     # GraphQL over Server-Sent Events. In the "distinct connections mode" of the graphql-sse protocol one request runs
-    # one operation, and its response streams the results. SingleConnection adds the other mode.
+    # one operation, and its response streams the results. SingleConnection adds the other mode, and MultipartStream
+    # another format for the results.
     module SSE
-      CONTENT_TYPE = "text/event-stream"
-
       Config = Data.define(
         :schema, :allowed_origins, :on_connect, :keepalive, :max_message_bytes, :max_outbox, :allowed_operations,
         :single_connection, :max_operations_per_connection, :revalidate_every, :on_revalidate,
@@ -38,7 +37,7 @@ module GraphQL
         include Endpoint
 
         HEADERS = {
-          "content-type" => "#{CONTENT_TYPE}; charset=utf-8",
+          "content-type" => Stream::CONTENT_TYPE,
           "cache-control" => "no-cache, no-transform", # no-transform keeps Rack::Deflater from buffering
           "x-accel-buffering" => "no" # the same for nginx
         }.freeze
@@ -78,25 +77,20 @@ module GraphQL
         def respond(request)
           return @single_connection.call(request) if @single_connection&.handles?(request)
 
-          refusal = refuse_accept(request) and return refusal
+          accept = request.get_header("HTTP_ACCEPT").to_s
+          format = [Stream, MultipartStream].find { |stream| accept.match?(stream::ACCEPT) }
+          return text_response(406, "Only #{Stream::ACCEPT} is available") unless format
 
           with_payload(request) do |payload|
             next text_response(400, "Invalid GraphQL request") unless payload
 
             context = SSE.connect(@config, request) or next text_response(403, "Forbidden")
-            [200, HEADERS.dup, stream(request, payload, context)]
+            [200, { **HEADERS, "content-type" => format::CONTENT_TYPE }, stream(format, request, payload, context)]
           end
         end
 
-        # A page of another site cannot send this Accept without a CORS request, which carries an Origin.
-        def refuse_accept(request)
-          return if request.get_header("HTTP_ACCEPT").to_s.include?(CONTENT_TYPE)
-
-          text_response(406, "Only #{CONTENT_TYPE} is available")
-        end
-
-        def stream(request, payload, context)
-          stream = Stream.new(@config, @shutdown, context).open
+        def stream(format, request, payload, context)
+          stream = format.new(@config, @shutdown, context).open
           stream.register(context)
           stream.run(payload, allowed: allowed_operations(request))
           ready = stream

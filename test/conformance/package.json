@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@apollo/client": "4.3.12",
     "graphql": "^16",
     "graphql-http": "1.23.3",
     "graphql-sse": "2.6.4",
     "graphql-ws": "6.5.0",
+    "rxjs": "7.8.2",
     "ws": "^8"
   }
 }

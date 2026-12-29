@@ -460,6 +460,12 @@ HTTP/1.1 の接続の数の制限を避けるためのモードで、`single_con
 
 Async の reactor を使わないので、この部品だけなら Falcon は要らない。
 
+### 14.3 multipart による購読
+
+Apollo Client の `HttpLink` が購読に使う multipart subscription protocol にも、同じエンドポイントで応える（2026-12-29 に実装）。`Accept` に `subscriptionSpec` を付けた `multipart/mixed` があり、`text/event-stream` がないときに使う。`SSE::MultipartStream` は `SSE::Stream` の書式だけを差し替えるので、購読の管理、`keepalive`、`max_outbox`、停止の動作は SSE と同じである。
+
+Apollo Client は、次の区切り（boundary）を受け取ってから、その前の部分を処理する。区切りを各部分の前に付けると、イベントが次のイベントまで届かない。そのため、各部分のすぐ後ろに次の区切りを送る。
+
 ## 15. テスト方針
 
 - Session の単体テスト：ソケットの代わりにメモリ上の送受信の組を使い、§8.1 と §8.2 の表の全行を確かめる

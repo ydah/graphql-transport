@@ -217,7 +217,17 @@ It implements the "distinct connections mode" of the [graphql-sse protocol](http
 
 If you cannot, pass `single_connection: true` to also serve clients created with `singleConnection: true`. All operations of such a client share one stream. The stream lives in one server process, and every request of the client has to reach that process, so run Falcon with `--count 1`, and with several hosts route each client to the same one. `on_connect` runs for the reservation of the stream and for each operation.
 
-Requests are a `POST` with a JSON body, or a `GET` with `query`, `operationName` and `variables` parameters, which cannot run a mutation. Both need `Accept: text/event-stream`. The endpoint checks `Origin` but does not send CORS headers; add them with a middleware such as rack-cors for pages of other origins.
+Apollo Client needs no other package either. The endpoint also speaks the [multipart subscription protocol](https://www.apollographql.com/docs/graphos/routing/operations/subscriptions/multipart-protocol), with which `HttpLink` sends subscriptions:
+
+```js
+new HttpLink({
+  uri: ({ operationType }) => (operationType === "subscription" ? "/graphql/stream" : "/graphql"),
+})
+```
+
+The options below apply to it as well. Apollo Client does not connect again by itself, so add its `RetryLink`.
+
+Requests are a `POST` with a JSON body, or a `GET` with `query`, `operationName` and `variables` parameters, which cannot run a mutation. Both need `Accept: text/event-stream`, or that of the multipart subscription protocol. The endpoint checks `Origin` but does not send CORS headers; add them with a middleware such as rack-cors for pages of other origins.
 
 The options `schema:`, `allowed_origins:`, `on_connect:`, `on_disconnect:`, `connection_key:` and `allowed_operations:` work as above, and these differ:
 
@@ -475,13 +485,14 @@ The gem ships RBS signatures of its public API. In a Steepfile, `library "graphq
 |---|---|
 | Ruby | 3.3, 3.4, 4.0, 4.1 |
 | graphql | >= 2.5, < 3 (tested with 2.5.0 and the latest 2.6, with and without `GraphQL::Execution::Next`) |
-| falcon | 0.5x (tested with 0.57.0) |
+| falcon | 0.5x (tested with 0.58.0) |
 | puma | >= 6.1 (tested with 6.1.0, 6.6.1, 7.2.0 and 8.2.1) |
 | async / async-websocket | 2.x / >= 0.30 |
 | redis-client | 0.2x and later, for the Redis broker |
 | pg | 1.x (tested with 1.7.1), for the PostgreSQL broker |
 | graphql-ws client | 6.x (conformance-tested with 6.5.0) |
 | graphql-sse client | 2.x (conformance-tested with 2.6.4) |
+| Apollo Client | 4.x, for `HttpLink` (conformance-tested with 4.3.12) |
 | graphql-http audits | 1.23.3 |
 
 With `GraphQL::Execution::Next`, fields that return Hashes need `hash_key:`, and fields backed by instance methods need one of Next's resolver options (`resolve_static:`, `resolve_each:`, `resolve_batch:` or `resolve_legacy_instance_method:`).
@@ -500,7 +511,7 @@ bin/setup
 bundle exec rake               # specs and RuboCop
 (cd test/conformance && npm ci)
 bundle exec rake random        # clients that act in random orders; SEEDS=1..100 chooses them
-bundle exec rake conformance   # the graphql-ws and graphql-sse clients against Falcon and Puma, also with 2 processes
+bundle exec rake conformance   # the graphql-ws, graphql-sse and Apollo clients against Falcon and Puma, also with 2 processes
 
 # Changes the code of a Rails application that has open subscriptions; RAILS=main takes the development version of Rails,
 # and SERVER=puma runs it in Puma
