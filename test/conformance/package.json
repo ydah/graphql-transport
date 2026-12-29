@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@apollo/client": "4.3.12",
+    "@urql/core": "6.0.4",
     "graphql": "^16",
     "graphql-http": "1.23.3",
     "graphql-sse": "2.6.4",

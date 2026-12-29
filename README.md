@@ -493,6 +493,7 @@ The gem ships RBS signatures of its public API. In a Steepfile, `library "graphq
 | graphql-ws client | 6.x (conformance-tested with 6.5.0) |
 | graphql-sse client | 2.x (conformance-tested with 2.6.4) |
 | Apollo Client | 4.x, for `HttpLink` (conformance-tested with 4.3.12) |
+| urql | 6.x of `@urql/core`, for `fetchSubscriptions` (conformance-tested with 6.0.4) |
 | graphql-http audits | 1.23.3 |
 
 With `GraphQL::Execution::Next`, fields that return Hashes need `hash_key:`, and fields backed by instance methods need one of Next's resolver options (`resolve_static:`, `resolve_each:`, `resolve_batch:` or `resolve_legacy_instance_method:`).
@@ -511,7 +512,7 @@ bin/setup
 bundle exec rake               # specs and RuboCop
 (cd test/conformance && npm ci)
 bundle exec rake random        # clients that act in random orders; SEEDS=1..100 chooses them
-bundle exec rake conformance   # the graphql-ws, graphql-sse and Apollo clients against Falcon and Puma, also with 2 processes
+bundle exec rake conformance   # the graphql-ws, graphql-sse, Apollo and urql clients against Falcon and Puma, also with 2 processes
 
 # Changes the code of a Rails application that has open subscriptions; RAILS=main takes the development version of Rails,
 # and SERVER=puma runs it in Puma
